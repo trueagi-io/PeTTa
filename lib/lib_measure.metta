@@ -58,7 +58,12 @@
 ;Draw one value with probability proportional to its weight: the annotated
 ;disjunction's choice, executed.
 (= (ws-sample! $ps)
-   (ws-sample-walk $ps (random-float 0.0 (ws-total $ps))))
+   (if (== $ps ())
+       (empty)
+       (let $t (ws-total $ps)
+            (if (<= (abs-math $t) 0.0)
+                (Error $ps "ws-sample! requires nonzero total mass")
+                (ws-sample-walk $ps (random-float 0.0 $t))))))
 (= (ws-sample-walk $ps $u)
    (let ($h $t) (decons-atom $ps)
         (if (or (== $t ()) (< $u (index-atom $h 0)))

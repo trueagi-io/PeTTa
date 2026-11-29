@@ -44,3 +44,8 @@
 ;Sampling executes the choice. A one-pair superposition has one outcome, so
 ;the draw is checkable without pinning a seed:
 !(test (ws-sample! ((1.0 only))) only)
+!(test (collapse (ws-sample! ())) ())
+!(test (ws-sample! ((0.0 a) (0.0 b)))
+       (Error ((0.0 a) (0.0 b)) "ws-sample! requires nonzero total mass"))
+!(test (ws-sample! ((1.0 a) (-1.0 b)))
+       (Error ((1.0 a) (-1.0 b)) "ws-sample! requires nonzero total mass"))
