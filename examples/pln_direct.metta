@@ -29,4 +29,8 @@
        (quote (((grandfather a c) (stv 0.51 0.8432620011567381)))))
 !(test (? (old $who))
        (quote (((old a) (stv 0.5198 0.7923434575206812)))))
+!(test (Truth_Deduction
+          (stv 0.8 0.9) (stv 0.9 0.9) (stv 0.6 0.7)
+          (stv 0.9 0.8) (stv 0.6 0.6))
+       (stv 0.6 0.2592))
 
