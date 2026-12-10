@@ -30,9 +30,13 @@ swrite_exp(Var, C0, C)   :- var(Var), !,
                             ),
                             format("$_~d", [N]).
 swrite_exp(Num, C, C)    :- number(Num), !, write(Num).
+%A string is printed as a MeTTa string literal.  Only iterate over the
+%codes when a character has to be escaped: the printed form must be a
+%valid literal, both so that swrite/sread round-trip and so that a result
+%containing a control character stays on one line.
 swrite_exp(Str, C, C)    :- string(Str), !, put_char('"'),
-                            ( split_string(Str, "\\\"", "", [_]) -> write(Str)
-                            ; string_codes(Str, Cs), escape_quotes(Cs, Es), format("~s", [Es]) ),
+                            ( split_string(Str, "\\\"\n\t\r", "", [_]) -> write(Str)
+                            ; string_codes(Str, Cs), escape_string_codes(Cs, Es), format("~s", [Es]) ),
                             put_char('"').
 swrite_exp(Atom, C, C)   :- atom(Atom), !, write(Atom).
 swrite_exp([H|T], C0, C) :- \+ is_list([H|T]), !, write('(cons '),
@@ -47,10 +51,15 @@ swrite_seq([Y|Ys], X, C0, C)  :- swrite_exp(X, C0, C1), put_char(' '), swrite_se
 
 swrite_arg(X, C0, C) :- put_char(' '), swrite_exp(X, C0, C).
 
-escape_quotes([], []).
-escape_quotes([0'\\|T], [0'\\,0'\\|R]) :- !, escape_quotes(T, R).
-escape_quotes([0'"|T], [0'\\,0'"|R]) :- !, escape_quotes(T, R).
-escape_quotes([H|T], [H|R]) :- escape_quotes(T, R).
+%Escape the characters that cannot appear raw in a MeTTa string literal
+%that must also stay on a single line.
+escape_string_codes([], []).
+escape_string_codes([0'\\|T], [0'\\,0'\\|R]) :- !, escape_string_codes(T, R).
+escape_string_codes([0'"|T], [0'\\,0'"|R]) :- !, escape_string_codes(T, R).
+escape_string_codes([0'\n|T], [0'\\,0'n|R]) :- !, escape_string_codes(T, R).
+escape_string_codes([0'\t|T], [0'\\,0't|R]) :- !, escape_string_codes(T, R).
+escape_string_codes([0'\r|T], [0'\\,0'r|R]) :- !, escape_string_codes(T, R).
+escape_string_codes([H|T], [H|R]) :- escape_string_codes(T, R).
 
 %Read S string or atom, extract codes, and apply DCG (parsing):
 sread(S, T) :- ( atom_string(A, S),

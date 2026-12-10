@@ -263,8 +263,15 @@ get_type_candidate(X, T) :- match('&self', [':',X,T], T, _).
 'is-space'(A,R) :- atom(A), atom_concat('&', _, A) -> R=true ; R=false.
 
 %%% Diagnostics / Testing: %%%
-'println!'(Arg, true) :- swrite(Arg, RArg),
-                         format('~w~n', [RArg]).
+%A string argument is printed as text, i.e. without quotes and with its
+%control characters interpreted, as one expects from a print function.
+%Any other term is printed in MeTTa syntax, so a string nested in a
+%compound keeps its quoted, escaped form (this is the same distinction as
+%Python's print of a str versus of a list).
+'println!'(Arg, true) :- ( string(Arg)
+                           -> format("~w~n", [Arg])
+                           ; swrite(Arg, RArg),
+                             format('~w~n', [RArg]) ).
 
 'readln!'(Out) :- read_line_to_string(user_input, Str),
                   sread(Str, Out).

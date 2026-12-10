@@ -52,8 +52,10 @@ test(output_may_alias_input_variable) :-
         Parsed = [pair, Y],
         var(Y).
 
-% The text of each tricky term, as the code-list writer printed it: the
-% string-stream writer must reproduce it byte for byte.
+% The expected MeTTa text of each tricky term.  Strings are printed as
+% valid MeTTa string literals, so their control characters are escaped
+% (newlines as \n, tabs as \t, ...), which keeps each result on one
+% line and makes swrite/sread round-trip.
 test(tricky_terms_text, Texts == Expected) :-
         Terms = [ a, 'a b', 'True', '$x', 'héllo', '✓', [], '[]', '{}', '', 'x"y',
                   "", "say \"hi\"", "back\\slash", "\\\"", "new\nline\ttab", "héllo ✓ 😀",
@@ -64,7 +66,7 @@ test(tricky_terms_text, Texts == Expected) :-
                   [[]], [[], [[]]], ['(', ')', ' '] ],
         Expected = [ "a", "a b", "True", "$x", "héllo", "✓", "()", "[]", "{}", "", "x\"y",
                      "\"\"", "\"say \\\"hi\\\"\"", "\"back\\\\slash\"", "\"\\\\\\\"\"",
-                     "\"new\nline\ttab\"", "\"héllo ✓ 😀\"",
+                     "\"new\\nline\\ttab\"", "\"héllo ✓ 😀\"",
                      "0", "-7", "123456789012345678901234567890", "1.0", "-1.5", "0.1", "-0.0",
                      "1.0e+10", "1.0e-10", "1.0Inf", "-1.0Inf", "1.5NaN",
                      "(a (b (c ())) \"s\" 1.5)", "(cons x $_0)", "(cons a (cons b c))", "(cons a \"s\")",
@@ -83,5 +85,14 @@ test(string_with_nul_preserves_text, Text == Expected) :-
         string_codes(Input, [97, 0, 92, 34, 233, 128512]),
         string_codes(Expected, [34, 97, 0, 92, 92, 92, 34, 233, 128512, 34]),
         swrite(Input, Text).
+
+% Strings containing escaped characters must survive a round trip: the
+% printed form is a valid MeTTa string literal.
+test(string_escapes_round_trip) :-
+        Strings = ["new\nline", "tab\there", "carriage\rreturn", "quote\"inside",
+                   "back\\slash", "plain", ""],
+        once(swrite(Strings, Text)),
+        once(sread(Text, Parsed)),
+        Parsed == Strings.
 
 :- end_tests(parser_swrite).
