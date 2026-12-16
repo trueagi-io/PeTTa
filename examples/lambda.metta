@@ -35,3 +35,44 @@
               ($lambda (|-> ($x $y) (42 $x $y $k))))
              (myfunc2 $lambda))
        (42 43 44 45))
+
+;A function returning a lambda takes the arguments its head names. Its result is a
+;value; apply it explicitly. Each application gets fresh local variables:
+(= (adder $k) (|-> ($x) (let $y (+ $k $x) $y)))
+!(test (let $f (adder 7) (Both ($f 1) ($f 2)))
+       (Both 8 9))
+!(test ((adder 7) 1)
+       8)
+!(test (repr (catch (adder 7 1)))
+       "(Error (domain_error (function_input_arities adder (1)) 2) none)")
+!(test (let $k 7 (let $f (|-> ($x) (let $y (+ $k $x) $y)) (Both ($f 1) ($f 2))))
+       (Both 8 9))
+
+;The creator's choices and effects happen once per call:
+(= (pick) (|-> ($x) (let $y $x (L $y))))
+(= (pick) (|-> ($x) (let $y $x (R $y))))
+!(test (collapse (let $f (pick) (Both ($f 1) ($f 2))))
+       ((Both (L 1) (L 2)) (Both (R 1) (R 2))))
+(= (counted-adder $k) (let $u (add-atom &self (made $k)) (|-> ($x) (+ $k $x))))
+!(test (let $f (counted-adder 7) (Both ($f 1) ($f 2)))
+       (Both 8 9))
+!(test (collapse (match &self (made $k) $k))
+       (7))
+
+;A declared function result is checked when the returned function is applied:
+(: add-to (-> Number (-> Number Number)))
+(= (add-to $k) (|-> ($x) (+ $k $x)))
+!(test ((add-to 7) 2)
+       9)
+(: apply-to-2 (-> (-> Number Number) Number))
+(= (apply-to-2 $f) ($f 2))
+!(test (apply-to-2 (add-to 7))
+       9)
+
+;The contract belongs to the function however it is called, and is checked before the body runs:
+(: guarded (-> Number (-> Number Number)))
+(= (guarded $k) (|-> ($x) (let $u (add-atom &self (hit $x)) $k)))
+!(test (collapse (let $f (reduce (guarded 7)) ($f bad)))
+       ())
+!(test (collapse (match &self (hit $v) $v))
+       ())

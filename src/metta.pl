@@ -219,6 +219,10 @@ checked_args([A|As], [X|Xs], Bs, Ys) :- ( A == '%Undefined%' -> Bs = Bs1, Ys = Y
 %An intrinsic kind is chosen before the requested type is compared:
 get_type_candidate(X, T) :- number(X), !, T = 'Number'.
 get_type_candidate(X, _) :- var(X), !.
+get_type_candidate(partial(F, [_|Supplied]), T) :- atom(F), arrow_adapter_for([->|Ts], F), !,
+                                                   same_length(Supplied, Used), append(Used, Rest, Ts), Rest = [_|_],
+                                                   maplist([V, U]>>(type_check(V, U, G), call(G)), Supplied, Used),
+                                                   T = [->|Rest].
 get_type_candidate(X, T) :- string(X), !, T = 'String'.
 get_type_candidate(true, T) :- !, T = 'Bool'.
 get_type_candidate(false, T) :- !, T = 'Bool'.
