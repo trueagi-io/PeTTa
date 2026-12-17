@@ -394,40 +394,37 @@ translate_expr([H0|T0], Goals, Out) :-
                        (Exception = error(Type, Ctx) -> Out = ['Error', Type, Ctx]
                                                       ; Out = ['Error', Exception])),
           append(Inner, [Goal], Goals)
-        %--- Automatic 'smart' dispatch, translator deciding when to create a predicate call, data list, or dynamic dispatch: ---
+        % Decide input demand from the written arguments. A speculative
+        % translation here would run rules even in held Atom positions.
         ; SmartForm = true,
-          translate_args(T, GsT, AVs),
-          append(GsH, GsT, Inner),
-          %Known function => direct call:
-          ( is_list(AVs),
-            ( atom(HV) -> ( RuleKey == none -> length(AVs, InputArity), read_obs(app_dispatch(HV, InputArity), AppDispatch)
-                          ; InputArity = AppN, callable_dispatch(HV, InputArity, AppDispatch),
-                            remember_obs(app_dispatch(HV, InputArity), AppDispatch) ),
-                          Fun = HV, AllAVs = AVs, IsPartial = false
-            ; compound(HV), HV = partial(Fun, Bound), atom(Fun)
-              -> append(Bound,AVs,AllAVs), IsPartial = true,
-                 length(AllAVs, InputArity), read_obs(partial_dispatch(Fun, InputArity), AppDispatch) ),
-            AppDispatch \== data
-            -> dispatch_type_chains(AppDispatch, UniqueTypeChains),
-               ( UniqueTypeChains \= []
-                 -> ( AppDispatch = overapplied(_)
-                      -> append(GsH, [throw_function_overapplication(Fun, InputArity)], Goals)
-                       ; maplist({Fun,AppDispatch,T,GsH,IsPartial,Bound,Out}/[TypeChain,BranchGoal]>>(
-                                 typed_functioncall_branch(Fun, AppDispatch, TypeChain, T, GsH, IsPartial, Bound, Out, BranchGoal)), UniqueTypeChains, Branches),
-                         disj_list(Branches, Disj),
-                         Goals = [Disj] )
-              ; build_call_or_partial(AppDispatch, Fun, AllAVs, Out, Inner, [], Goals))
-          %Literals (numbers, strings, etc.), known non-function atom => data:
-          ; atomic(HV) -> Out = [HV|AVs],
-                          Goals = Inner
-          %Plain data list: evaluate inner fun-sublists
-          ; is_list(HV) -> eval_data_term(HV, Gd, HV1),
-                           append(Inner, Gd, Goals),
-                           Out = [HV1|AVs]
-          %Unknown head (var/compound) => runtime dispatch:
-          ; append(Inner, [reduce([HV|AVs], Out)], Goals) )),
+          ( atom(HV) -> Fun = HV, Bound = [],
+               ( RuleKey == none
+                 -> count_inputs(T, 0, InputArity), read_obs(app_dispatch(Fun, InputArity), Dispatch)
+                 ; InputArity = AppN, callable_dispatch(Fun, InputArity, Dispatch),
+                   remember_obs(app_dispatch(Fun, InputArity), Dispatch) )
+          ; compound(HV), HV = partial(Fun, Bound), atom(Fun)
+            -> length(Bound, K), count_inputs(T, K, InputArity),
+               read_obs(partial_dispatch(Fun, InputArity), Dispatch)
+          ; Dispatch = data ),
+          ( dispatch_type_chains(Dispatch, Chains), Chains \== []
+            -> ( Dispatch = overapplied(_)
+                 -> append(GsH, [throw_function_overapplication(Fun, InputArity)], Goals)
+                 ; maplist(typed_functioncall_branch(Fun, Dispatch, T, GsH, Bound, Out), Chains, Branches),
+                   disj_list(Branches, Disj), Goals = [Disj] )
+          ; translate_args(T, GsT, AVs), append(GsH, GsT, Inner),
+            ( Dispatch \== data -> append(Bound, AVs, AllAVs),
+                                 build_call_or_partial(Dispatch, Fun, AllAVs, Out, Inner, [], Goals)
+            ; atomic(HV) -> Out = [HV|AVs], Goals = Inner
+            ; is_list(HV) -> eval_data_term(HV, Gd, HV1),
+                             append(Inner, Gd, Goals), Out = [HV1|AVs]
+            ; append(Inner, [reduce([HV|AVs], Out)], Goals) ) ) ),
         %Ordinary dispatch records the rule decision with the rest of its own:
         ( RuleKey == none -> true ; SmartForm == true -> true ; remember_obs(RuleKey, RuleObs) ).
+
+% Runtime eval can supply an open or improper list. Follow the list
+% clauses of translate_args/3 without translating any element.
+count_inputs([], N, N).
+count_inputs([_|Args], K, N) :- J is K+1, count_inputs(Args, J, N).
 
 dispatch_type_chains(call(TypeChains, _), TypeChains).
 dispatch_type_chains(partial(TypeChains), TypeChains).
@@ -444,11 +441,11 @@ build_call_or_partial(overapplied(_), Fun, AVs, _, Inner, _, Goals) :-
     append(Inner, [throw_function_overapplication(Fun, N)], Goals).
 
 %Type function call generation, returns function call plus typechecks for input and output:
-typed_functioncall_branch(Fun, Dispatch, TypeChain, T, GsH, IsPartial, Bound, Out, BranchGoal) :-
+typed_functioncall_branch(Fun, Dispatch, T, GsH, Bound, Out, TypeChain, BranchGoal) :-
     TypeChain = [->|Xs],
     append(ArgTypes, [OutType], Xs),
     translate_args_by_type(T, ArgTypes, GsT2, AVsTmp0),
-    ( IsPartial -> append(Bound, AVsTmp0, AVsTmp) ; AVsTmp = AVsTmp0 ),
+    append(Bound, AVsTmp0, AVsTmp),
     append(GsH, GsT2, InnerTmp),
     ( (OutType == '%Undefined%' ; OutType == '_' ; OutType == 'Atom')
        -> Extra = [] ; Extra = [('get-type'(Out, OutType) *-> true ; 'get-metatype'(Out, OutType))] ),

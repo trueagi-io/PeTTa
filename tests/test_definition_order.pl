@@ -563,6 +563,37 @@ test(translator_rule_api_requires_atom_and_preserves_existing_rules) :-
                          ['Error', type_error(atom, 123), _],
                          8]).
 
+test(typed_arguments_expand_only_when_demanded) :-
+    program("!(bind! do_ticks_arg (new-state 0))
+             (: do_take_arg (-> Atom Number %Undefined%))
+             (= (do_take_arg $x $y) (pair $x $y))
+             (= (do_bump_arg $x)
+                (let $_ (change-state! do_ticks_arg (+ (get-state do_ticks_arg) 1)) (quote $x)))
+             !(add-translator-rule! do_bump_arg)
+             !(do_take_arg (do_bump_arg 1) (do_bump_arg 2))
+             !(get-state do_ticks_arg)", Results),
+    assertion(Results == [true,true,[pair,[do_bump_arg,1],2],1]).
+
+test(held_argument_skips_expansion_until_the_declaration_changes) :-
+    program("!(bind! do_held_ticks (new-state 0))
+             (: do_held_fn (-> Atom %Undefined%))
+             (= (do_held_fn $x) $x)
+             (= (do_held_rule $x)
+                (let $_ (change-state! do_held_ticks (+ (get-state do_held_ticks) 1)) (quote $x)))
+             !(add-translator-rule! do_held_rule)
+             (= (do_held_caller) (do_held_fn (do_held_rule 42)))
+             !(do_held_caller)
+             !(get-state do_held_ticks)
+             !(add-atom &self (= (do_unrelated) 0))
+             !(get-state do_held_ticks)
+             !(remove-atom &self (: do_held_fn (-> Atom %Undefined%)))
+             !(do_held_caller)
+             !(get-state do_held_ticks)
+             !(add-atom &self (: do_held_fn (-> Atom %Undefined%)))
+             !(do_held_caller)
+             !(get-state do_held_ticks)", Results),
+    assertion(Results == [true,true,[do_held_rule,42],0,true,0,true,42,1,true,[do_held_rule,42],1]).
+
 test(eta_expanded_caller_uses_late_memoize_dispatch) :-
     program("!(import! &self (library lib_memo))
              !(bind! do_ememo_ticks (new-state 0))
