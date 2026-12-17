@@ -965,7 +965,10 @@ translate_expr([H0|T0], Expectation, Goals, Out) :-
         safe_rewrite_streamops([H0|T0],[H|T]),
         translate_expr(H, none, GsH, HV),
         %--- Translator rules ---:
-        ( atom(HV), translator_rule(HV), is_list(T), length(T, NHook), rule_expands(HV, NHook)
+        % Take the first length of an open argument list before checking
+        % for rule code. Ordinary dispatch must see the same arguments.
+        ( atom(HV), translator_rule(HV) -> once(length(T, NHook)) ; NHook = none ),
+        ( NHook \== none, rule_expands(HV, NHook)
           -> RuleObserved = true, note_translation_use(HV, call(NHook)),
                                              note_rule_expansion,
                                              ( once(fn_decl_arity(HV, NHook, ArgTypes, _))

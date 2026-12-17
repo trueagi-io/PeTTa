@@ -622,6 +622,20 @@ test(an_added_declaration_reaches_a_caller_compiled_before_it) :-
     assertion(Results==[[shape,3],true,[shape,[+,1,2]],true,[shape,3]]).
 
 
+test(eval_expands_a_rule_at_the_first_length_of_an_open_list) :-
+    program("(= (do_open_rule $x) (quote (+ $x 1)))
+             !(add-translator-rule! do_open_rule)
+             !(collapse (let $form (cons do_open_rule (cons 1 $tail))
+                         (let $answer (eval $form) (pair $answer $tail))))", Results),
+    assertion(Results == [true,[[pair,2,[]]]]).
+
+test(eval_does_not_extend_an_open_list_to_reach_a_rule) :-
+    program("(= (do_open_two $x $y) (quote (+ $x $y)))
+             !(add-translator-rule! do_open_two)
+             !(collapse (let $form (cons do_open_two (cons 1 $tail))
+                         (eval $form)))", Results),
+    assertion(Results == [true,[partial(do_open_two,[1])]]).
+
 test(a_rule_without_equations_leaves_applications_as_data) :-
     program("(= (do_rule_seven) 7)
              !(add-translator-rule! do_rule_seven)
