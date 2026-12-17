@@ -188,7 +188,11 @@ translate_expr(X, [], X)          :- ((var(X) ; atomic(X)) ; X = partial(_,_)), 
 translate_expr([H0|T0], Goals, Out) :-
         safe_rewrite_streamops([H0|T0],[H|T]),
         translate_expr(H, GsH, HV),
-        ( atom(HV), is_list(T) -> length(T, AppN), RuleKey = rule_dispatch(HV, AppN), observe(RuleKey, RuleObs)
+        % For a rule on an open argument list, try the shortest completion
+        % here, before ordinary dispatch would close the tail.
+        ( atom(HV), ( is_list(T) -> length(T, AppN)
+                    ; translator_rule(HV), count_inputs(T, 0, AppN) )
+          -> RuleKey = rule_dispatch(HV, AppN), observe(RuleKey, RuleObs)
         ; RuleKey = none, RuleObs = none ),
         %--- Translator rules ---:
         ( RuleObs = expand(RuleArgTypes) -> read_obs(program_generation, _),

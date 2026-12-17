@@ -563,6 +563,26 @@ test(translator_rule_api_requires_atom_and_preserves_existing_rules) :-
                          ['Error', type_error(atom, 123), _],
                          8]).
 
+test(eval_open_argument_list_selects_the_translator_rule) :-
+    program("(= (do_open_rule $x) (quote (expanded $x)))
+             !(add-translator-rule! do_open_rule)
+             !(once (let $form (cons do_open_rule (cons 1 $tail))
+                     (catch (eval $form))))", Results),
+    assertion(Results == [true,[expanded,1]]).
+
+test(rule_expands_once_on_install_and_again_on_later_edits) :-
+    program("!(bind! do_install_ticks (new-state 0))
+             (= (do_install_rule $x)
+                (let $_ (change-state! do_install_ticks (+ (get-state do_install_ticks) 1)) (quote $x)))
+             !(add-translator-rule! do_install_rule)
+             (= (do_install_caller) (do_install_rule 42))
+             !(get-state do_install_ticks)
+             !(do_install_caller)
+             !(add-atom &self (= (do_install_other) 0))
+             !(get-state do_install_ticks)
+             !(do_install_caller)", Results),
+    assertion(Results == [true,true,1,42,true,2,42]).
+
 test(typed_arguments_expand_only_when_demanded) :-
     program("!(bind! do_ticks_arg (new-state 0))
              (: do_take_arg (-> Atom Number %Undefined%))

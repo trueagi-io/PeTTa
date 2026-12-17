@@ -2,7 +2,7 @@
 %
 % A stored clause is the translation of one source equation, together with the
 % observations its translation consumed. Every program edit ends in
-% program_changed/1, which translates again each stored clause whose
+% refresh_translations/1, which translates again each stored clause whose
 % observations no longer hold, so a call enters the code a fresh translation at
 % its entry would produce. Code that is already running keeps its clauses
 % (SWI-Prolog's logical update view).
@@ -120,10 +120,13 @@ install_definition(Space, Term, Owner, Clause, Ref) :-
         ( Term = [=, [F|Args], _], must_be(list, Args), length(Args, N), A is N + 1,
           ( Owner == runtime -> register_signature(Owner, F, A) ; true ),
           add_sexp(Space, Term),
+          % The source row is present. Compile it in this edit's generation
+          % so the refresh below does not expand its rules a second time.
+          bump_program_generation,
           compile_equation(Term, Clause, Uses),
           assert_equation(Term, Clause, Uses, Ref),
           once(retract(pending_signature(F, A, Owner))),
-          sync_function_arities(F), program_changed([F]),
+          sync_function_arities(F), refresh_translations([F]),
           notify_translation_change(F) ) )).
 
 assert_equation(Term, Clause, Uses, Ref) :-
@@ -163,11 +166,14 @@ bump_program_generation :-
     ( retract(program_generation(G0)) -> G1 is G0 + 1 ; G1 = 1 ),
     assertz(program_generation(G1)).
 
-% Every program edit ends here, with the symbols whose rows it changed. An edit
-% that changed no symbol changes nothing.
+% Installation advances the generation before compiling. Other edits
+% advance it here. An edit that changed no symbol changes nothing.
 program_changed([]) :- !.
 program_changed(Symbols) :-
     bump_program_generation,
+    refresh_translations(Symbols).
+
+refresh_translations(Symbols) :-
     sort(Symbols, Changed),
     forall(( member(F, Changed), atom(F) ), refresh_users(F, [])),
     refresh_users('$program', []).
