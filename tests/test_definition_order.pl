@@ -636,6 +636,27 @@ test(eval_does_not_extend_an_open_list_to_reach_a_rule) :-
                          (eval $form)))", Results),
     assertion(Results == [true,[partial(do_open_two,[1])]]).
 
+test(eval_keeps_an_open_call_as_data_after_removing_the_rule_equation) :-
+    program("(= (do_open_removed $x) (quote (expanded $x)))
+             !(add-translator-rule! do_open_removed)
+             !(remove-atom &self (= (do_open_removed $x) (quote (expanded $x))))
+             !(collapse (let $form (cons do_open_removed (cons 1 $tail))
+                         (eval $form)))", Results),
+    assertion(Results == [true,true,[[do_open_removed,1]]]).
+
+test(a_file_equation_expands_its_rule_once_and_refreshes_on_later_edits) :-
+    program("!(bind! do_install_ticks (new-state 0))
+             (= (do_install_rule $x)
+                (let $_ (change-state! do_install_ticks (+ (get-state do_install_ticks) 1)) $x))
+             !(add-translator-rule! do_install_rule)
+             (= (do_install_caller) (do_install_rule 42))
+             !(get-state do_install_ticks)
+             !(do_install_caller)
+             !(add-atom &self (= (do_install_other) 0))
+             !(get-state do_install_ticks)
+             !(do_install_caller)", Results),
+    assertion(Results == [true,true,1,42,true,2,42]).
+
 test(a_rule_without_equations_leaves_applications_as_data) :-
     program("(= (do_rule_seven) 7)
              !(add-translator-rule! do_rule_seven)

@@ -513,13 +513,16 @@ install_file_definition(Space, Owner, Line, FormStr, Term, Clause, Ref) :-
           length(Args, N),
           Arity is N + 1,
           add_sexp(Space, Term),
+          % Compile the new clause in this edit's generation. Marking it
+          % after compilation would immediately repeat its rule expansions.
+          mark_program_change,
           with_form_location(Line, FormStr,
                              compile_equation(Term, Clause, true, Dependencies, Uses)),
           assert_equation(Term, Clause, Uses, Ref),
           record_compiled_dependencies(Ref, Fn/N, Dependencies),
           once(retract(pending_signature(Fn, Arity, Owner))),
           sync_function_arities(Fn),
-          notify_mutation(clause_changed(Fn/N, prevalidated)),
+          revalidate_program([clause_changed(Fn/N, prevalidated)]),
           refresh_users(Fn, []),
           forall(metta_on_function_changed(Fn), true) ))).
 
