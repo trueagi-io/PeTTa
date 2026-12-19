@@ -15,6 +15,19 @@ Example run:
 
 `time sh run.sh ./examples/nars_tuffy.metta`
 
+### Definition order
+
+The loader registers all function names and argument counts in a file before
+running its forms. It translates each affected stored function once for that
+group of registrations. Equations then take effect in source order. A call
+before the first equation or after the last is removed returns the expression
+itself if there is no Prolog clause. Individual `add-atom` changes take effect
+as they run. See the [examples](examples/late_definitions.metta).
+
+The equation head fixes the number of inputs. If a function returns another
+function, apply that result separately. For `(= (add $x) (|-> ($y) (+ $x $y)))`,
+write `((add 1) 2)`.
+
 ### MORK and FAISS spaces
 
 If MORK and FAISS is installed, execute `sh build.sh` to support MORK-based atom spaces and FAISS-based atom-vector spaces.
