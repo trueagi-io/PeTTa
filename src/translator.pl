@@ -31,7 +31,7 @@ translate_clause(Input, (Head :- BodyConj), ConstrainArgs) :-
                                                   ; declared_arrow_result(F, N, Type)
                                                  -> translate_expr(BodyExpr, GoalsValue, Value),
                                                     arrow_adapter(Type, _),
-                                                    append(GoalsValue, [arrow_result(Type, Value, Out)], GoalsBody)
+                                                    append(GoalsValue, [checked_result(Type, Value, Out)], GoalsBody)
                                                   ; translate_expr(BodyExpr, GoalsBody, Out) ),
                                                append(Args1, [Out], FinalArgs),
                                                Head =.. [F|FinalArgs],
@@ -399,7 +399,7 @@ typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchG
        -> Extra = [], Result = Out
      ; arrow_type(OutType), arity(Fun, CallArity)
        -> arrow_adapter(OutType, _),
-          Extra = [arrow_result(OutType, Result, Out)]
+          Extra = [checked_result(OutType, Result, Out)]
      ; Extra = [('get-type'(Out, OutType) *-> true ; 'get-metatype'(Out, OutType))], Result = Out ),
     build_call_or_partial(Fun, AVsTmp, Result, Out, InnerTmp, Extra, GoalsList),
     goals_list_to_conj(GoalsList, BranchGoal).
@@ -418,7 +418,8 @@ declared_arrow_result(F, N, Type) :-
     sort(Rs, [Type]),
     arrow_type(Type).
 
-arrow_result(Type, Value, Out) :-
+checked_result(Type, Value, Out) :-
+    arrow_type(Type), !,
     ( get_type_candidate(Value, _)
       -> once(get_type_candidate(Value, Type)), Out = Value
        ; Type = [->|Ts], length(Ts, Arity),
@@ -456,7 +457,7 @@ install_arrow_adapter(Type, F) :- Type = [->|Ts],
                                   maplist(type_check, Args, InTypes, Checks),
                                   ( arrow_type(OutType) -> arrow_adapter(OutType, _),
                                                            Apply = reduce([Callable|Args], Result),
-                                                           OutCheck = arrow_result(OutType, Result, Out)
+                                                           OutCheck = checked_result(OutType, Result, Out)
                                                          ; Apply = reduce([Callable|Args], Out),
                                                            type_check(Out, OutType, OutCheck) ),
                                   append(Checks, [Apply, OutCheck], Goals),

@@ -87,3 +87,22 @@
 !(remove-atom &self (= (late-adder $x) $body))
 !(test (collapse (late-adder 2)) (quote ((late-adder 2))))
 !(test (collapse (let (late-adder 99) (late-adder 2) accepted)) ())
+
+; The selected declaration determines the returned function's input and output types.
+(: make-id (-> Number (-> Number Number)))
+(: make-id (-> String (-> String String)))
+(= (make-id $x) (|-> ($y) (let $_ (add-atom &self (used-id $y)) $y)))
+!(test (collapse ((make-id 1) 2)) (2))
+!(test (collapse ((make-id "a") "b")) ("b"))
+!(test (collapse ((make-id 1) "bad")) ())
+!(test (collapse ((make-id "a") 3)) ())
+!(test (collapse (match &self (used-id $x) $x)) (2 "b"))
+!(test (get-type (make-id 1)) (-> Number Number))
+!(test (get-type (make-id "a")) (-> String String))
+
+; A returned function can still fail its result check after accepting an input.
+(: wrong-result (-> Number (-> Number Number)))
+(: wrong-result (-> String (-> String String)))
+(= (wrong-result $x) (|-> ($y) True))
+!(test (collapse ((wrong-result 1) 2)) ())
+!(test (collapse ((wrong-result "a") "b")) ())
