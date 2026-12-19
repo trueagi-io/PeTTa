@@ -392,16 +392,19 @@ declarations(F, Types) :-
     Types \== [].
 
 %Generate actual function call or partial if arity not complete:
-build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :- length(AVs, N),
-                                                             Arity is N + 1,
-                                                             ( arity(Fun, Arity)
-                                                               -> resolve_memoization(Fun, AVs, Out, Goal),
-                                                                  append(Inner, [Goal|Extra], Goals)
-                                                                ; incomplete_application_kind(Fun, Arity, partial)
-                                                               -> Out = partial(Fun, AVs),
-                                                                  append(Inner, Extra, Goals)
-                                                                ; append(Inner, [throw_function_overapplication(Fun, N)], Goals)
-                                                             ).
+build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :-
+    build_call_or_partial(Fun, AVs, Out, Out, Inner, Extra, Goals).
+
+% A result check can wrap the value returned by the body. Only a body call writes Result.
+build_call_or_partial(Fun, AVs, Result, Out, Inner, Extra, Goals) :-
+    length(AVs, N), Arity is N + 1,
+    ( arity(Fun, Arity) ->
+         resolve_memoization(Fun, AVs, Result, Goal),
+         append(Inner, [Goal|Extra], Goals)
+    ; incomplete_application_kind(Fun, Arity, partial)
+      -> Out = partial(Fun, AVs), append(Inner, Extra, Goals)
+    ; append(Inner, [throw_function_overapplication(Fun, N)], Goals)
+    ).
 
 %A declaration with fewer inputs than the call has arguments does not describe that call:
 type_chain_too_short(N, TypeChain) :- is_list(TypeChain), TypeChain = [Arrow|Xs], Arrow == (->),
@@ -431,11 +434,14 @@ typed_functioncall(Fun, TypeChains, T, GsH, IsPartial, Bound, TypeEvidence, Out,
     translate_args_chain(T, 0, GroundChains, RemainingChains, CapturedChains, Seen1, SeenFinal, GsT, AVs0, FinalChains),
     ( IsPartial -> append(Bound, AVs0, AVs) ; AVs = AVs0 ),
     append(GsH, CapturedGoals, HeadGoals), append(HeadGoals, GsT, Inner),
-    ( Complete == false -> Extra = []
+    ( Complete == false -> Extra = [], Result = Out
      ; forall(member(chain(_, OutSpec), Chains0), unchecked_spec(OutSpec))
-       -> Extra = []
-       ; Extra = [output_chains_accept(Out, SeenFinal, FinalChains)] ),
-    build_call_or_partial(Fun, AVs, Out, Inner, Extra, GoalsList),
+       -> Extra = [], Result = Out
+     % A structured result type or a type variable can describe a returned function.
+     ; member(chain(_, checked(OutputType)), Chains0), \+ atomic(OutputType)
+       -> Extra = [output_chains_accept(Result, SeenFinal, FinalChains, Out)]
+       ; Result = Out, Extra = [output_chains_accept(Out, SeenFinal, FinalChains)] ),
+    build_call_or_partial(Fun, AVs, Result, Out, Inner, Extra, GoalsList),
     goals_list_to_conj(GoalsList, Goal),
     ( Complete == false
       -> Evidence = evidence(Out, FinalChains, SeenFinal)
@@ -576,17 +582,27 @@ keep_unique_chains([C|Cs], Context, Seen, Unique) :-
     ( New == true -> Unique = [C|Rest] ; Unique = Rest ),
     keep_unique_chains(Cs, Context, Seen, Rest).
 
+% Fixed atomic result types can only filter a value. One witness suffices on ground inputs.
 output_chains_accept(Out, SeenAVs, Chains) :-
     ( ground(Out), ground(SeenAVs)
       -> ( member(chain(_, OutSpec), Chains),
            value_type_matches(Out, OutSpec) -> true )
-       ; OutAVs = Out-SeenAVs,
-         findall(OutAVs,
-                 ( member(chain(_, OutSpec), Chains),
-                   value_type_matches(Out, OutSpec) ),
-                 OutAVs0),
-         unique_chains([], OutAVs0, UniqueOutAVs),
-         member(OutAVs, UniqueOutAVs) ).
+       ; output_chains_accept(Out, SeenAVs, Chains, Out) ).
+
+% A check can wrap a returned function. Keep distinct answers once per body
+% result, preserving sharing between the returned value and its inputs.
+output_chains_accept(Result, SeenAVs, Chains, Out) :-
+    ( Chains = [chain(_, Spec)], ground(Result), ground(SeenAVs)
+      -> once(output_value(Spec, Result, Out))
+       ; Answer = Result-SeenAVs-Out,
+         findall(Answer, ( member(chain(_, Spec), Chains), output_value(Spec, Result, Out) ), Answers),
+         unique_chains([], Answers, Unique),
+         member(Answer, Unique) ).
+
+output_value(checked(T), Result, Out) :- \+ atomic(T), !, checked_result(T, Result, Out).
+output_value(Spec, Value, Value) :- value_type_matches(Value, Spec).
+
+checked_result(T, Value, Value) :- value_type_matches(Value, checked(T)).
 
 value_type_matches(_, atom) :- !.
 value_type_matches(_, unchecked) :- !.

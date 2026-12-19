@@ -126,3 +126,12 @@
 !(test (collapse (match &self translated translated)) ())
 !(test (double-once (mark-translation)) 4)
 !(test (collapse (match &self translated translated)) (translated))
+
+; A type variable can select a structured result. Two matching declarations
+; keep one answer per body result, including when variables stay shared.
+(: copy-pair (-> $t $t))
+(: copy-pair (-> (Number Number) (Number Number)))
+(= (copy-pair $pair) $pair)
+!(test (collapse (copy-pair (1 2))) ((1 2)))
+!(test (collapse (let ($x $x) (copy-pair (1 2)) yes)) ())
+!(test (collapse (let ($x $x) (copy-pair (1 1)) $x)) (1))
