@@ -340,14 +340,18 @@ translate_expr([H0|T0], Goals, Out, Evidence) :-
                                                       ; Out = ['Error', Exception])),
           append(Inner, [Goal], Goals)
         %--- Automatic 'smart' dispatch, translator deciding when to create a predicate call, data list, or dynamic dispatch: ---
-        ; translate_args(T, GsT, AVs),
+        % Leave declared inputs to translate_args_by_type. A preliminary
+        % pass would run translator rules even inside held Atom arguments.
+        ; ( nonvar(HV), declared_head(HV, TypeChains)
+            -> is_of_type(list_or_partial_list, T), once(length(T, _)), AVs = T, GsT = [], Deferred = true
+             ; translate_args(T, GsT, AVs), Deferred = false ),
           append(GsH, GsT, Inner),
-          %Known function => direct call:
+          % A rule in an operand can have defined a previously unknown head.
           ( is_list(AVs),
             ( atom(HV), fun(HV), Fun = HV, Bound = [], AllAVs = AVs, IsPartial = false
             ; compound(HV), HV = partial(Fun, Bound), append(Bound,AVs,AllAVs), IsPartial = true
             ) % Check for type definition [:,HV,TypeChain]
-            -> findall(TypeChain, catch(match('&self', [':', Fun, TypeChain], TypeChain, TypeChain), _, fail), TypeChains),
+            -> ( Deferred == true -> true ; declarations(Fun, TypeChains) -> true ; TypeChains = [] ),
                list_to_set(TypeChains, DeclaredChains),
                length(AllAVs, InputArity),
                exclude(type_chain_too_short(InputArity), DeclaredChains, LongEnoughChains),
@@ -360,6 +364,11 @@ translate_expr([H0|T0], Goals, Out, Evidence) :-
                       -> append(GsH, [throw_function_overapplication(Fun, InputArity)], Goals)
                        ; typed_functioncall(Fun, UniqueTypeChains, T, GsH, IsPartial, Bound, HeadEvidence, Out, Goal, Evidence),
                          Goals = [Goal] )
+              ; Deferred == true
+                -> % No declaration fits. Translate only the new arguments, leaving bound values alone.
+                   translate_args(T, ArgGoals, Args), append(GsH, ArgGoals, CallGoals),
+                   append(Bound, Args, Inputs),
+                   build_call_or_partial(Fun, Inputs, Out, CallGoals, [], Goals)
               ; build_call_or_partial(Fun, AllAVs, Out, Inner, [], Goals))
           %Literals (numbers, strings, etc.), known non-function atom => data:
           ; ( atomic(HV), \+ atom(HV) ; atom(HV), \+ fun(HV) ) -> note_symbol_head(HV),
@@ -373,6 +382,14 @@ translate_expr([H0|T0], Goals, Out, Evidence) :-
           ; append(Inner, [reduce([HV|AVs], Out)], Goals) ),
         %Other expressions conservatively recheck captured values.
         ( var(Evidence) -> Evidence = none ; true ) ).
+
+declared_head(F, Types) :- atom(F), fun(F), declarations(F, Types).
+declared_head(partial(F, _), Types) :- declarations(F, Types).
+
+declarations(F, Types) :-
+    once(space_call('&self'(':', F, _))),
+    findall(C, catch(match('&self', [':', F, C], C, C), _, fail), Types),
+    Types \== [].
 
 %Generate actual function call or partial if arity not complete:
 build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :- length(AVs, N),

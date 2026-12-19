@@ -114,3 +114,15 @@
 (= (either-order $p) (pair $u $v))
 !(test (collapse (let $x $free1 (let $y $free2 (let $r (either-order (pair $x $y)) (let $x left (let $y right $r)))))) ((pair left right) (pair right left)))
 !(test (collapse (let $x $free1 (let $r (either-order (pair $x $x)) (let $x left $r)))) ((pair left left)))
+
+; A translator rule in a held argument never runs. In a computed argument it runs once.
+(= (mark-translation) (let $_ (add-atom &self translated) 2))
+!(add-translator-rule! mark-translation)
+(: hold-once (-> Atom %Undefined%))
+(= (hold-once $x) $x)
+(: double-once (-> Number Number))
+(= (double-once $x) (* $x 2))
+!(test (hold-once (mark-translation)) (quote (mark-translation)))
+!(test (collapse (match &self translated translated)) ())
+!(test (double-once (mark-translation)) 4)
+!(test (collapse (match &self translated translated)) (translated))
