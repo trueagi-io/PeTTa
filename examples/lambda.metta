@@ -76,3 +76,14 @@
        ())
 !(test (collapse (match &self (hit $v) $v))
        ())
+
+; When the declaration follows the equation the call itself wraps the result.
+(= (late-adder $x) (|-> ($y) (+ $x $y)))
+(: late-adder (-> Number (-> Number Number)))
+!(test ((late-adder 2) 3) 5)
+!(test (collapse ((late-adder 2) bad)) ())
+
+; Once the last equation is gone, the expression can only match its own arguments.
+!(remove-atom &self (= (late-adder $x) $body))
+!(test (collapse (late-adder 2)) (quote ((late-adder 2))))
+!(test (collapse (let (late-adder 99) (late-adder 2) accepted)) ())

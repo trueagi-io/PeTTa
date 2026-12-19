@@ -372,16 +372,19 @@ translate_expr([H0|T0], Goals, Out) :-
           ; append(Inner, [reduce([HV|AVs], Out)], Goals) )).
 
 %Generate actual function call or partial if arity not complete:
-build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :- length(AVs, N),
-                                                             Arity is N + 1,
-                                                             ( arity(Fun, Arity)
-                                                               -> resolve_memoization(Fun, AVs, Out, Goal),
-                                                                  append(Inner, [Goal|Extra], Goals)
-                                                                ; incomplete_application_kind(Fun, Arity, partial)
-                                                               -> Out = partial(Fun, AVs),
-                                                                  append(Inner, Extra, Goals)
-                                                                ; append(Inner, [throw_function_overapplication(Fun, N)], Goals)
-                                                             ).
+build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :-
+    build_call_or_partial(Fun, AVs, Out, Out, Inner, Extra, Goals).
+
+% A result check can wrap the value returned by the body. Only a body call writes Result.
+build_call_or_partial(Fun, AVs, Result, Out, Inner, Extra, Goals) :-
+    length(AVs, N), Arity is N + 1,
+    ( arity(Fun, Arity) ->
+         resolve_memoization(Fun, AVs, Result, Goal),
+         append(Inner, [Goal|Extra], Goals)
+    ; incomplete_application_kind(Fun, Arity, partial)
+      -> Out = partial(Fun, AVs), append(Inner, Extra, Goals)
+    ; append(Inner, [throw_function_overapplication(Fun, N)], Goals)
+    ).
 
 %Type function call generation, returns function call plus typechecks for input and output:
 typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchGoal) :-
@@ -398,7 +401,7 @@ typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchG
        -> arrow_adapter(OutType, _),
           Extra = [arrow_result(OutType, Result, Out)]
      ; Extra = [('get-type'(Out, OutType) *-> true ; 'get-metatype'(Out, OutType))], Result = Out ),
-    build_call_or_partial(Fun, AVsTmp, Result, InnerTmp, Extra, GoalsList),
+    build_call_or_partial(Fun, AVsTmp, Result, Out, InnerTmp, Extra, GoalsList),
     goals_list_to_conj(GoalsList, BranchGoal).
 
 %A concrete arrow declared as a function's result is a contract on the returned function.
