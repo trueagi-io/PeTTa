@@ -25,3 +25,18 @@
 (= (overloaded-curry $a) $a)
 (= (overloaded-curry $a $b $c) (+ $a (+ $b $c)))
 !(test (repr (overloaded-curry 1 2)) "(partial overloaded-curry (1 2))")
+
+; A direct call with too many arguments raises when reached, before its
+; operands run. An earlier partial keeps the effects of obtaining it.
+(= (one $x) (let $u (add-atom &self (event body)) $x))
+!(test (repr (catch (one (empty) 2)))
+       "(Error (domain_error (function_input_arities one (1)) 2) none)")
+!(test (if false (one 1 2) ok) ok)
+!(test (repr (catch (one 1 (/ 1 0))))
+       "(Error (domain_error (function_input_arities one (1)) 2) none)")
+!(test (repr (catch (one (add-atom &self (event arg)) 2)))
+       "(Error (domain_error (function_input_arities one (1)) 2) none)")
+!(test (repr (catch ((f (let $_ (add-atom &self (event first)) 1))
+                     (add-atom &self (event second)) 3)))
+       "(Error (domain_error (function_input_arities f (2)) 3) none)")
+!(test (collapse (match &self (event $e) $e)) (quote (first)))
