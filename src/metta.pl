@@ -221,11 +221,13 @@ get_type_candidate(X, T) :- number(X), !, T = 'Number'.
 get_type_candidate(X, _) :- var(X), !.
 get_type_candidate(partial(F, [_|Supplied]), T) :-
     atom(F), arrow_adapter_for(Arrow, F), !,
-    ( Supplied == [] -> T = Arrow
-    ; Arrow = [->|Ts], same_length(Supplied, Used), append(Used, Rest, Ts), Rest = [_|_],
-      arrow_inputs(Used, Supplied, Rest, Checks, Types),
-      call_goals(Checks), list_to_set(Types, Unique),
-      member(Tail, Unique), T = [->|Tail] ).
+    ( Supplied == [] -> offered_arrow(Arrow, T)
+    ; findall([->|Rest],
+              ( offered_arrow(Arrow, [->|Ts]),
+                same_length(Supplied, Used), append(Used, Rest, Ts), Rest = [_|_],
+                maplist(type_spec, Used, Specs),
+                maplist(value_type_matches, Supplied, Specs) ), Tails),
+      unique_chains([], Tails, Unique), member(T, Unique) ).
 get_type_candidate(X, T) :- string(X), !, T = 'String'.
 get_type_candidate(true, T) :- !, T = 'Bool'.
 get_type_candidate(false, T) :- !, T = 'Bool'.
@@ -234,6 +236,9 @@ get_type_candidate(X, T) :- \+ get_function_type(X, _),
                             is_list(X),
                             maplist('get-type', X, T).
 get_type_candidate(X, T) :- match('&self', [':',X,T], T, _).
+offered_arrow(overloads(Types), T) :- !, member(T, Types).
+offered_arrow(Type, Type).
+
 'get-metatype'(X, 'Variable') :- var(X), !.
 'get-metatype'(X, 'Grounded') :- number(X), !.
 'get-metatype'(X, 'Grounded') :- string(X), !.

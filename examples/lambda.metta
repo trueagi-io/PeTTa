@@ -161,3 +161,75 @@
 !(test (collapse ((same-maker 1) two-types two-types)) (True))
 !(test (collapse ((same-maker 1) 2 "s")) ())
 !(test (collapse (match &self checked-once checked-once)) (checked-once checked-once))
+
+; One returned value may have several signatures. Receiving it or
+; calling it runs once. A real choice still supplies two inputs.
+(: offset (-> Number (-> Number Number)))
+(: offset (-> Number (-> %Undefined% %Undefined%)))
+(= (offset $x) (|-> ($y) (let $_ (add-atom &self (offset-ran $y)) (+ $x $y))))
+!(test (collapse (let $f (offset 1) received)) (received))
+!(test (collapse ((offset 1) 2)) (3))
+!(test (collapse ((offset 1) (superpose (4 4)))) (5 5))
+!(test (collapse (match &self (offset-ran $y) $y)) (2 4 4))
+
+; Each invocation selects its own signature. Do not mix the input of
+; one declaration with the output of another.
+(: relay (-> Number (-> Number Number)))
+(: relay (-> Number (-> String String)))
+(= (relay $x) (|-> ($y) $y))
+!(test (let $f (relay 1) (both ($f 2) ($f "s"))) (both 2 "s"))
+!(test (collapse (get-type (relay 1))) ((-> Number Number) (-> String String)))
+(: mismatch (-> Number (-> Number Number)))
+(: mismatch (-> Number (-> String String)))
+(= (mismatch $x) (|-> ($y) (let $_ (add-atom &self (tried $y)) "s")))
+!(test (collapse ((mismatch 1) 2)) ())
+!(test (collapse ((mismatch 1) True)) ())
+!(test (collapse (match &self (tried $y) $y)) (2))
+
+; A prefix can leave two arrows, even when only one declaration
+; produced them. Keep both through a partial or a nested result.
+(: staged (-> Number (-> Number Number Number)))
+(: staged (-> Number (-> Number String String)))
+(= (staged $x) (|-> ($y $z) $z))
+!(test (let $f ((staged 1) 2) (both ($f 3) ($f "s"))) (both 3 "s"))
+!(test (collapse (get-type ((staged 1) 2))) ((-> Number Number) (-> String String)))
+(: just-left LeftType)
+(: project (-> Number (-> $t (-> $t Number))))
+(= (project $x) (|-> ($y) (|-> ($z) $x)))
+!(test (let $f ((project 8) two-types) (both ($f just-left) ($f just-right))) (both 8 8))
+
+; An unrestricted result already admits the callable as it stands.
+(: optional-check (-> Number %Undefined%))
+(: optional-check (-> Number (-> Number Number)))
+(= (optional-check $x) (|-> ($y) $y))
+!(test (collapse ((optional-check 0) 7)) (7))
+!(test (collapse ((optional-check 0) "s")) ("s"))
+
+; The same returned symbol can accept more than one arity.
+(= (either-size $x) $x)
+(= (either-size $x $y) $y)
+(: select-size (-> Number (-> Number Number)))
+(: select-size (-> Number (-> String Number Number)))
+(= (select-size $n) either-size)
+!(test (let $f (select-size 0) (both ($f 1) ($f "s" 2))) (both 1 2))
+
+; The caller can supply the result. Check that pattern before accepting
+; an ordinary value, even if it determines only part of the tuple.
+(: swap-kinds (-> (Number String) (String Number)))
+(: swap-kinds (-> (String Number) (Number String)))
+(= (swap-kinds ($a $b)) ($b $a))
+!(test (collapse (let (1 "s") (swap-kinds $p) $p)) (("s" 1)))
+!(test (collapse (let ("s" 1) (swap-kinds $p) $p)) ((1 "s")))
+!(test (collapse (let (1 2) (swap-kinds $p) $p)) ())
+!(test (collapse (let (True $b) (swap-kinds $p) $p)) ())
+!(test (collapse (let (1 $b) (swap-kinds $p) (is-var $b))) (True))
+
+; The same rule applies through a returned function. The result must
+; satisfy a signature that accepted this input.
+(: twin-of (-> Number (-> Number (Number Number))))
+(: twin-of (-> Number (-> String (String String))))
+(= (twin-of $x) (|-> ($y) ($y $y)))
+!(test (collapse (let (3 3) ((twin-of 1) $y) $y)) (3))
+!(test (collapse (let $f (twin-of 1) (let ("s" "s") ($f $y) $y))) ("s"))
+!(test (collapse (let (True True) ((twin-of 1) $y) $y)) ())
+!(test (collapse (let (1 2) ((twin-of 1) $y) $y)) ())

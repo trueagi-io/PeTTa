@@ -1,6 +1,6 @@
 :- use_module(library(nb_set), [empty_nb_set/1, add_nb_set/3]).
 :- use_module(library(terms), [term_factorized/3]).
-:- use_module(library(pairs), [group_pairs_by_key/2, pairs_values/2]).
+:- use_module(library(pairs), [map_list_to_pairs/3, group_pairs_by_key/2, pairs_values/2]).
 
 %Pattern matching, structural and functional/relational constraints on arguments:
 constrain_args(X, X, []) :- (var(X); atomic(X)), !.
@@ -441,17 +441,20 @@ typed_functioncall(Fun, TypeChains, T, GsH, IsPartial, Bound, TypeEvidence, Out,
     ( IsPartial -> append(Bound, AVs0, AVs) ; AVs = AVs0 ),
     append(GsH, CapturedGoals, HeadGoals), append(HeadGoals, GsT, Inner),
     ( Complete == false -> Extra = [], Result = Out
-     ; forall(member(chain(_, OutSpec), Chains0), unchecked_spec(OutSpec))
-       -> Extra = [], Result = Out
-     % A structured result type or a type variable can describe a returned function.
-     ; member(chain(_, checked(OutputType)), Chains0), \+ atomic(OutputType)
-       -> Extra = [output_chains_accept(Result, SeenFinal, FinalChains, Out)]
-       ; Result = Out, Extra = [output_chains_accept(Out, SeenFinal, FinalChains)] ),
+    ; result_checks(Chains0, SeenFinal, FinalChains, Result, Out, Extra) ),
     build_call_or_partial(Fun, AVs, Result, Out, Inner, Extra, GoalsList),
     goals_list_to_conj(GoalsList, Goal),
     ( Complete == false
       -> Evidence = evidence(Out, FinalChains, SeenFinal)
        ; true ).
+
+% Named functions and returned callables use the same result policy.
+result_checks(Chains, Seen, Final, Result, Out, Extra) :-
+    ( forall(member(chain(_, Spec), Chains), unchecked_spec(Spec))
+      -> Extra = [], Result = Out
+    ; member(chain(_, checked(T)), Chains), \+ atomic(T)
+      -> Extra = [output_chains_accept(Result, Seen, Final, Out)]
+    ; Result = Out, Extra = [output_chains_accept(Out, Seen, Final)] ).
 
 initial_type_chain([->|Xs], chain(ArgSpecs, OutSpec)) :-
     append(ArgTypes, [OutType], Xs),
@@ -578,6 +581,8 @@ variant_key_hash(Key, Hash) :-
 
 unique_chains(_, [], []) :- !.
 unique_chains(_, [C], [C]) :- !.
+unique_chains(Context, [A,B], Unique) :- !,
+    ( Context-A =@= Context-B -> Unique = [A] ; Unique = [A,B] ).
 unique_chains(Context, Chains, Unique) :-
     empty_nb_set(Seen),
     keep_unique_chains(Chains, Context, Seen, Unique).
@@ -595,18 +600,23 @@ output_chains_accept(Out, SeenAVs, Chains) :-
            value_type_matches(Out, OutSpec) -> true )
        ; output_chains_accept(Out, SeenAVs, Chains, Out) ).
 
-% A check can wrap a returned function. Keep distinct answers once per body
-% result, preserving sharing between the returned value and its inputs.
+% Group the bindings of one body answer before wrapping it. Two guards
+% on the same returned value describe alternatives for its next call.
 output_chains_accept(Result, SeenAVs, Chains, Out) :-
-    ( Chains = [chain(_, Spec)], ground(Result), ground(SeenAVs)
-      -> once(output_value(Spec, Result, Out))
-       ; Answer = Result-SeenAVs-Out,
-         findall(Answer, ( member(chain(_, Spec), Chains), output_value(Spec, Result, Out) ), Answers),
-         unique_chains([], Answers, Unique),
-         member(Answer, Unique) ).
-
-output_value(checked(T), Result, Out) :- \+ atomic(T), !, checked_result(T, Result, Out).
-output_value(Spec, Value, Value) :- value_type_matches(Value, Spec).
+    % Only a callable can be wrapped. Any other result meets the caller's pattern before its check.
+    ( ( atom(Result) ; nonvar(Result), Result = partial(_, _) ) -> true ; Out = Result ),
+    ( ground(Result), ground(SeenAVs)
+      -> ( Chains = [chain(_, Spec)]
+           -> once(result_guard(Spec, Result, Guard)), Guards = [Guard]
+           ; findall(G, (member(chain(_, S), Chains), result_guard(S, Result, G)), Guards),
+             Guards = [_|_] )
+       ; Binding = Result-SeenAVs,
+         findall(Binding-G, (member(chain(_, S), Chains), result_guard(S, Result, G)), Pairs),
+         group_arg_chains(Pairs, Binding, Guards) ),
+    ( memberchk(plain, Guards) -> Out = Result
+    ; unique_chains([], Guards, Types),
+      ( Types = [Only] -> Type = Only ; Type = overloads(Types) ),
+      arrow_adapter(Type, F), Out = partial(F, [Result]) ).
 
 value_type_matches(_, atom) :- !.
 value_type_matches(_, unchecked) :- !.
@@ -653,18 +663,24 @@ declared_arrow_result(F, N, Type) :-
     ground(Type), arrow_type(Type).
 
 checked_result(Type, Value, Out) :-
+    result_guard(checked(Type), Value, Guard),
+    ( Guard == plain -> Out = Value
+    ; arrow_adapter(Guard, F), Out = partial(F, [Value]) ).
+
+% A compatible declaration or an unchecked alternative preserves the
+% value itself. Only a callable without its own type needs a guard.
+result_guard(checked(Type), Value, Guard) :-
     arrow_type(Type), !,
-    ( get_type_candidate(Value, _)
-      -> once(get_type_candidate(Value, Type)), Out = Value
+    ( get_type_candidate(Value, First)
+      -> ( First == Type -> true ; once(get_type_candidate(Value, Type)) ), Guard = plain
        ; Type = [->|Ts], length(Ts, Arity),
          ( atom(Value) -> arity(Value, Arity)
          ; nonvar(Value), Value = partial(Base, Bound), atom(Base), is_list(Bound),
            \+ arrow_adapter_for(_, Base),
            length(Bound, K), BaseArity is Arity + K, arity(Base, BaseArity),
            partial_has_type(Base, Bound, Ts) ),
-         arrow_adapter(Type, Adapter),
-         Out = partial(Adapter, [Value]) ).
-checked_result(T, Value, Value) :- value_type_matches(Value, checked(T)).
+         Guard = Type ).
+result_guard(Spec, Value, plain) :- value_type_matches(Value, Spec).
 
 %A partial application of a declared function has what a declaration at that arity leaves after
 %the bound arguments. The bound arguments' types stay open to backtracking until all of them agree:
@@ -690,41 +706,49 @@ arrow_adapter(Type, F) :-
     ; with_mutex(petta_arrow_adapters,
                  ( arrow_checker(Key, F, Known), Known =@= Type -> true ; install_arrow_adapter(Key, Type, F) )) ).
 
+% Compile one clause per accepted arity, then publish the callable.
 install_arrow_adapter(Key, Type, F) :-
-    Type = [->|Ts],
-    append(InTypes, [OutType], Ts),
-    arrow_inputs(InTypes, Args, OutType, Checks, Types),
-    ( arrow_type(OutType)
-      -> arrow_adapter(OutType, _), Apply = reduce([Callable|Args], Result),
-         OutCheck = checked_result(OutType, Result, Out)
-    ; Apply = reduce([Callable|Args], Out), type_check(Out, OutType, OutCheck) ),
-    ( Types == [OutType] -> Check = OutCheck
-    ; Check = once((member(OutType, Types), OutCheck)) ),
-    append(Checks, [Apply, Check], Goals),
-    goals_list_to_conj(Goals, Body),
+    ( Type = overloads(Types)
+      -> map_list_to_pairs(length, Types, Pairs),
+         keysort(Pairs, Sorted), group_pairs_by_key(Sorted, Groups)
+       ; Groups = [_-[Type]] ),
+    maplist(arrow_clause, Groups, Clauses),
     next_lambda_name(F),
-    append([Callable|Args], [Out], HeadArgs),
-    Head =.. [F|HeadArgs],
-    assertz((Head :- Body)),
-    length(HeadArgs, A),
-    ( fun(F) -> true ; assertz(fun(F)) ),
-    ( arity(F, A) -> true ; assertz(arity(F, A)) ),
+    maplist(install_guard_clause(F), Clauses),
+    assertz(fun(F)),
     assertz(arrow_checker(Key, F, Type)).
 
-% A parameter used by just one input admits any value. Shared parameters
-% must agree. Keep their possible result types before calling the body once.
-arrow_inputs(Inputs, Args, Result, Checks, Types) :-
-    ( ground(Inputs) -> maplist(type_check, Args, Inputs, Checks), Types = [Result]
-    ; term_singletons(Inputs-Result, Singles),
-      maplist(arrow_input(Singles), Inputs, Args, Tests),
-      ( maplist(==(true), Tests) -> Checks = [], Types = [Result]
-      ; goals_list_to_conj(Tests, Guard),
-        Checks = [findall(Result, Guard, Types), Types = [_|_]] ) ).
+install_guard_clause(F, HeadArgs-Body) :-
+    Head =.. [F|HeadArgs],
+    assertz((Head :- Body)),
+    length(HeadArgs, Arity), assertz(arity(F, Arity)).
 
-arrow_input(Singles, T, V, Check) :-
-    ( var(T), member(X, Singles), X == T -> Check = true
-    ; ground(T) -> type_check(V, T, Check)
-    ; Check = ('get-type'(V, T) *-> true ; 'get-metatype'(V, T)) ).
+arrow_clause(_-Types, [Callable|Tail]-Body) :-
+    arrow_checks(Types, Args, Checks, Result, Out, Extra),
+    append(Args, [Out], Tail),
+    append(Checks, [reduce([Callable|Args], Result)|Extra], Goals),
+    goals_list_to_conj(Goals, Body).
+
+% A single arrow with independent inputs needs only inline tests.
+arrow_checks([[->|Ts]], Args, Checks, Result, Out, [Check]) :-
+    append(Inputs, [Type], Ts),
+    term_singletons(Ts, Singles),
+    maplist(independent_input(Singles), Inputs, Args, Checks), !,
+    ( arrow_type(Type)
+      -> arrow_adapter(Type, _), Check = checked_result(Type, Result, Out)
+       ; Result = Out, type_check(Out, Type, Check) ).
+% Otherwise use the normal overload machinery on the supplied values.
+% Each surviving output is tied to the inputs that admitted it.
+arrow_checks(Types, Args, Checks, Result, Out, Extra) :-
+    maplist(initial_type_chain, Types, Chains),
+    Chains = [chain(Inputs,_)|_], same_length(Inputs, Args),
+    ( ground(Types) -> Ground = true ; Ground = false ),
+    captured_type_checks(Args, Ground, Chains, [], Seen, Final, Checks),
+    result_checks(Chains, Seen, Final, Result, Out, Extra).
+
+independent_input(Singles, T, V, Check) :-
+    ( ground(T) -> type_check(V, T, Check)
+    ; var(T), member(X, Singles), X == T, Check = true ).
 
 %Whether a value has a type is a yes or no, however many type facts confirm it:
 type_check(V, T, Goal) :- ( (T == '%Undefined%' ; T == '_' ; T == 'Atom') -> Goal = true
