@@ -427,17 +427,16 @@ translate_pattern([H|T], [P|Ps]) :- !, translate_pattern(H, P),
 build_branch(true, Val, Out, (Out = Val)) :- !.
 build_branch(Con, Val, Out, (Val = Out, Con)).
 
-% Run this pattern's goals only when its arm is reached. Keep them outside
-% the condition so each answer gets a comparison and cuts keep their scope.
+% Use the first arm with a match. Run the calls before comparing
+% their result with the key. Soft cut keeps all matches of that arm.
 translate_case([[K,VExpr]|Rs], Kv, Out, Goal) :-
     translate_expr_to_conj(VExpr, ConV, VOut),
     constrain_args(K, Kc, Gc),
     build_branch(ConV, VOut, Out, Then),
-    ( Rs == [] -> Branch = (Kv = Kc -> Then)
-                ; translate_case(Rs, Kv, Out, Next),
-                  Branch = (Kv = Kc -> Then ; Next) ),
-    append(Gc, [Branch], Arm),
-    goals_list_to_conj(Arm, Goal).
+    ( Gc == [] -> Arm = (Kv = Kc -> Then)
+    ; goals_list_to_conj(Gc, Calls), Arm = ((Calls, Kv = Kc) *-> Then) ),
+    ( Rs == [] -> Goal = Arm
+    ; translate_case(Rs, Kv, Out, Next), Goal = (Arm ; Next) ).
 
 %Translate arguments recursively:
 translate_args([], [], []).
