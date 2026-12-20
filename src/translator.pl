@@ -398,30 +398,30 @@ typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchG
     ( (OutType == '%Undefined%' ; OutType == '_' ; OutType == 'Atom')
        -> Extra = [], Result = Out
      ; arrow_type(OutType), arity(Fun, CallArity)
-       -> arrow_adapter(OutType, _),
+       -> ( ground(OutType) -> arrow_adapter(OutType, _) ; true ),
           Extra = [checked_result(OutType, Result, Out)]
      ; Extra = [('get-type'(Out, OutType) *-> true ; 'get-metatype'(Out, OutType))], Result = Out ),
     build_call_or_partial(Fun, AVsTmp, Result, Out, InnerTmp, Extra, GoalsList),
     goals_list_to_conj(GoalsList, BranchGoal).
 
-%A concrete arrow declared as a function's result is a contract on the returned function.
-%A function whose signature is known must be compatible with it. Otherwise the result must
-%take as many inputs, and each application checks its inputs and its result. The contract
-%is part of the function's own clause when all its declarations for that arity agree on
-%the arrow, so every way of calling it gets the contract; a typed call checks it as well.
-arrow_type(T) :- is_list(T), T = [Arrow, _|_], Arrow == (->), ground(T).
+% A concrete result common to every declaration at this arity can be
+% checked in the function's clause. A typed call checks the result after
+% its input types have been matched, including any still open parameters.
+arrow_type(T) :- is_list(T), T = [Arrow, _|_], Arrow == (->).
 
 declared_arrow_result(F, N, Type) :-
     atom(F),
     findall(R, ( catch(match('&self', [':', F, Row], Row, Row), _, fail),
                  is_list(Row), Row = [Arrow|Ts], Arrow == (->), length(Ts, L), L =:= N + 1, last(Ts, R) ), Rs),
     sort(Rs, [Type]),
-    arrow_type(Type).
+    ground(Type), arrow_type(Type).
 
 checked_result(Type, Value, Out) :-
     arrow_type(Type), !,
-    ( get_type_candidate(Value, _)
-      -> once(get_type_candidate(Value, Type)), Out = Value
+    ( get_type_candidate(Value, First)
+      -> ( First == Type -> true
+         ; once(( get_type_candidate(Value, Given), subsumes_term(Given, Type) )) ),
+         Out = Value
        ; Type = [->|Ts], length(Ts, Arity),
          ( atom(Value) -> arity(Value, Arity)
          ; nonvar(Value), Value = partial(Base, Bound), atom(Base), is_list(Bound),
@@ -438,38 +438,59 @@ partial_has_type(Base, Bound, Ts) :-
     findall(Types, ( catch(match('&self', [':', Base, Row], Row, Row), _, fail),
                      is_list(Row), Row = [Arrow|Types], Arrow == (->), length(Types, A) ), Rows),
     ( Rows == [] -> true
-                  ; once(( member(Types, Rows), append(Used, Ts, Types),
-                           maplist(has_type, Bound, Used) )) ).
+                  ; once(( member(Types, Rows), append(Used, Rest, Types),
+                           maplist(has_type, Bound, Used), subsumes_term(Rest, Ts) )) ).
 
 has_type(V, T) :- ( (T == '%Undefined%' ; T == '_' ; T == 'Atom') -> true
                                                                   ; ('get-type'(V, T) *-> true ; 'get-metatype'(V, T)) ).
 
-%One checker per arrow, the type of what it returns; a nested arrow's checker exists first.
-%Creation is serialised and published last, so concurrent first uses share one checker:
-:- dynamic arrow_adapter_for/2.
-arrow_adapter(Type, F) :- arrow_adapter_for(Type, F), !.
-arrow_adapter(Type, F) :- with_mutex(petta_arrow_adapters,
-                                     ( arrow_adapter_for(Type, F) -> true ; install_arrow_adapter(Type, F) )).
+% Index by a ground copy so an open arrow never unifies with a concrete
+% one in the cache. The asserted clause gets fresh variables on every call.
+:- dynamic arrow_checker/3.
+arrow_adapter_for(Type, F) :- arrow_checker(_, F, Type).
 
-install_arrow_adapter(Type, F) :- Type = [->|Ts],
-                                  append(InTypes, [OutType], Ts),
-                                  same_length(InTypes, Args),
-                                  maplist(type_check, Args, InTypes, Checks),
-                                  ( arrow_type(OutType) -> arrow_adapter(OutType, _),
-                                                           Apply = reduce([Callable|Args], Result),
-                                                           OutCheck = checked_result(OutType, Result, Out)
-                                                         ; Apply = reduce([Callable|Args], Out),
-                                                           type_check(Out, OutType, OutCheck) ),
-                                  append(Checks, [Apply, OutCheck], Goals),
-                                  goals_list_to_conj(Goals, Body),
-                                  next_lambda_name(F),
-                                  append([Callable|Args], [Out], HeadArgs),
-                                  Head =.. [F|HeadArgs],
-                                  assertz((Head :- Body)),
-                                  length(HeadArgs, A),
-                                  ( fun(F) -> true ; assertz(fun(F)) ),
-                                  ( arity(F, A) -> true ; assertz(arity(F, A)) ),
-                                  assertz(arrow_adapter_for(Type, F)).
+arrow_adapter(Type, F) :-
+    ( ground(Type) -> Key = Type
+    ; copy_term_nat(Type, Copy), numbervars(Copy, 0, _), Key = open(Copy) ),
+    ( arrow_checker(Key, F, _) -> true
+    ; with_mutex(petta_arrow_adapters,
+                 ( arrow_checker(Key, F, _) -> true ; install_arrow_adapter(Key, Type, F) )) ).
+
+install_arrow_adapter(Key, Type, F) :-
+    Type = [->|Ts],
+    append(InTypes, [OutType], Ts),
+    arrow_inputs(InTypes, Args, OutType, Checks, Types),
+    ( arrow_type(OutType)
+      -> arrow_adapter(OutType, _), Apply = reduce([Callable|Args], Result),
+         OutCheck = checked_result(OutType, Result, Out)
+    ; Apply = reduce([Callable|Args], Out), type_check(Out, OutType, OutCheck) ),
+    ( Types == [OutType] -> Check = OutCheck
+    ; Check = once((member(OutType, Types), OutCheck)) ),
+    append(Checks, [Apply, Check], Goals),
+    goals_list_to_conj(Goals, Body),
+    next_lambda_name(F),
+    append([Callable|Args], [Out], HeadArgs),
+    Head =.. [F|HeadArgs],
+    assertz((Head :- Body)),
+    length(HeadArgs, A),
+    ( fun(F) -> true ; assertz(fun(F)) ),
+    ( arity(F, A) -> true ; assertz(arity(F, A)) ),
+    assertz(arrow_checker(Key, F, Type)).
+
+% A parameter used by just one input admits any value. Shared parameters
+% must agree. Keep their possible result types before calling the body once.
+arrow_inputs(Inputs, Args, Result, Checks, Types) :-
+    ( ground(Inputs) -> maplist(type_check, Args, Inputs, Checks), Types = [Result]
+    ; term_singletons(Inputs-Result, Singles),
+      maplist(arrow_input(Singles), Inputs, Args, Tests),
+      ( maplist(==(true), Tests) -> Checks = [], Types = [Result]
+      ; goals_list_to_conj(Tests, Guard),
+        Checks = [findall(Result, Guard, Types), Types = [_|_]] ) ).
+
+arrow_input(Singles, T, V, Check) :-
+    ( var(T), member(X, Singles), X == T -> Check = true
+    ; ground(T) -> type_check(V, T, Check)
+    ; Check = ('get-type'(V, T) *-> true ; 'get-metatype'(V, T)) ).
 
 %Whether a value has a type is a yes or no, however many type facts confirm it:
 type_check(V, T, Goal) :- ( (T == '%Undefined%' ; T == '_' ; T == 'Atom') -> Goal = true

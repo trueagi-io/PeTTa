@@ -106,3 +106,42 @@
 (= (wrong-result $x) (|-> ($y) True))
 !(test (collapse ((wrong-result 1) 2)) ())
 !(test (collapse ((wrong-result "a") "b")) ())
+
+; K keeps its first input. The second input can have a different type on each call.
+(: konst (-> $a (-> $b $a)))
+(= (konst $x) (|-> ($y) $x))
+!(test ((konst 1) "hello") 1)
+!(test (let $f (konst 7) (both ($f 2) ($f "s"))) (both 7 7))
+!(test (let $f (konst "x") (map-atom (1 True "s") $f)) ("x" "x" "x"))
+!(test (let (-> $t Number) (get-type (konst 1)) (is-var $t)) True)
+
+; Run K backwards. The result determines the captured variable alone.
+!(test (let 42 ((konst $x) $y) (both $x (is-var $y))) (both 42 True))
+!(test (collapse ((konst 7) (superpose (a b a)))) (7 7 7))
+!(test (collapse ((konst 7) (empty))) ())
+
+; A concrete checker and an open one must coexist in either order.
+!(test (collapse ((add-to 7) "s")) ())
+(: use-bool (-> (-> Bool Number) Number))
+(= (use-bool $f) ($f True))
+!(test (use-bool (konst 8)) 8)
+(: bad-konst (-> $a (-> $b $a)))
+(= (bad-konst $x) (|-> ($y) "wrong"))
+!(test (collapse ((bad-konst 7) True)) ())
+(: numeric-only (-> Number Number))
+(= (numeric-only $x) $x)
+(: narrow (-> Number (-> $b Number)))
+(= (narrow $x) numeric-only)
+!(test (collapse (narrow 0)) ())
+
+; Two type witnesses can support one application. Keep the shared type
+; through a partial, and run the body only once.
+(: two-types LeftType)
+(: two-types RightType)
+(: just-right RightType)
+(: same-maker (-> Number (-> $t $t Bool)))
+(= (same-maker $x) (|-> ($a $b) (let $_ (add-atom &self checked-once) True)))
+!(test (collapse (((same-maker 1) two-types) just-right)) (True))
+!(test (collapse ((same-maker 1) two-types two-types)) (True))
+!(test (collapse ((same-maker 1) 2 "s")) ())
+!(test (collapse (match &self checked-once checked-once)) (checked-once checked-once))
