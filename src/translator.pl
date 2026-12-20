@@ -13,29 +13,38 @@ constrain_args([F|Args], Var, Goals) :- atom(F),
 constrain_args(In, Out, Goals) :- maplist(constrain_args, In, Out, NestedGoalsList),
                                   flatten(NestedGoalsList, Goals), !.
 
-%Flatten (= Head Body) MeTTa function into Prolog Clause:
-translate_clause(Input, (Head :- BodyConj)) :- translate_clause(Input, (Head :- BodyConj), true).
+%Flatten (= Head Body) MeTTa function into Prolog Clause. The equation is the source
+%unit of the lambdas in its body. Its head fixes the arity: a function the body
+%returns is a value of the call, so the body's choices and effects happen once per call.
+translate_clause(Input, (Head :- BodyConj)) :- Input = [=, HeadExpr, BodyExpr],
+                                               translating(unit(HeadExpr, BodyExpr, _),
+                                                           translate_clause(Input, (Head :- BodyConj), true)).
 translate_clause(Input, (Head :- BodyConj), ConstrainArgs) :-
                                                Input = [=, [F|Args0], BodyExpr],
                                                ( ConstrainArgs -> maplist(constrain_args, Args0, Args1, GoalsA),
                                                                   flatten(GoalsA,GoalsPrefix)
                                                                 ; Args1 = Args0, GoalsPrefix = [] ),
+                                               length(Args0, N),
                                                ( declared_output_type(F, 'Atom')
                                                  -> GoalsBody = [],
-                                                    ExpOut = BodyExpr
-                                                  ; translate_expr(BodyExpr, GoalsBody, ExpOut) ),
-                                               (  nonvar(ExpOut) , ExpOut = partial(Base,Bound)
-                                               -> arity(Base, Arity), length(Bound, N), M is (Arity - N) - 1,
-                                                  length(ExtraArgs, M), append(Bound, ExtraArgs, CallInArgs),
-                                                  resolve_memoization(Base, CallInArgs, Out, Goal),
-                                                  append(GoalsBody,[Goal],FinalGoals), append(Args1,ExtraArgs,HeadArgs)
-                                               ; FinalGoals= GoalsBody , HeadArgs = Args1, Out = ExpOut ),
-                                               append(HeadArgs, [Out], FinalArgs),
+                                                    Out = BodyExpr
+                                                  ; declared_arrow_result(F, N, Type)
+                                                 -> translate_expr(BodyExpr, GoalsValue, Value),
+                                                    arrow_adapter(Type, _),
+                                                    append(GoalsValue, [checked_result(Type, Value, Out)], GoalsBody)
+                                                  ; translate_expr(BodyExpr, GoalsBody, Out) ),
+                                               append(Args1, [Out], FinalArgs),
                                                Head =.. [F|FinalArgs],
                                                length(FinalArgs, CompiledArity),
                                                (arity(F, CompiledArity) -> true ; assertz(arity(F, CompiledArity))),
-                                               append(GoalsPrefix, FinalGoals, Goals),
+                                               append(GoalsPrefix, GoalsBody, Goals),
                                                goals_list_to_conj(Goals, BodyConj).
+
+%Translate within a source unit (an equation or a query), restoring the enclosing one:
+translating(Unit, Goal) :- ( nb_current(petta_translation, Previous) -> true ; Previous = '$absent' ),
+                           setup_call_cleanup(nb_linkval(petta_translation, Unit), once(Goal),
+                                              ( Previous == '$absent' -> nb_delete(petta_translation)
+                                                                       ; nb_linkval(petta_translation, Previous) )).
 
 %Record atoms compiled as plain symbol heads, so late function registrations can be flagged:
 :- dynamic symbol_head/1.
@@ -266,10 +275,8 @@ translate_expr([H0|T0], Goals, Out) :-
              append(GsH, CleanConjs, GsMid),
              append(GsMid, [include([XVar]>>(CondConj, CondGoal), L, Out)], Goals)
         ; HV == '|->', T = [Args, Body] -> next_lambda_name(F),
-                                           % find free (non-argument) variables in Body
-                                           term_variables(Body, AllVars),
-                                           term_variables(Args, ArgVars),
-                                           exclude({ArgVars}/[V]>>memberchk_eq(V, ArgVars), AllVars, FreeVars),
+                                           % capture the free variables shared with the source unit
+                                           lambda_captures(Args, Body, FreeVars),
                                            append(FreeVars, Args, FullArgs),
                                            % compile clause with all bound + free vars
                                            translate_clause([=, [F|FullArgs], Body], Clause),
@@ -365,16 +372,19 @@ translate_expr([H0|T0], Goals, Out) :-
           ; append(Inner, [reduce([HV|AVs], Out)], Goals) )).
 
 %Generate actual function call or partial if arity not complete:
-build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :- length(AVs, N),
-                                                             Arity is N + 1,
-                                                             ( arity(Fun, Arity)
-                                                               -> resolve_memoization(Fun, AVs, Out, Goal),
-                                                                  append(Inner, [Goal|Extra], Goals)
-                                                                ; incomplete_application_kind(Fun, Arity, partial)
-                                                               -> Out = partial(Fun, AVs),
-                                                                  append(Inner, Extra, Goals)
-                                                                ; append(Inner, [throw_function_overapplication(Fun, N)], Goals)
-                                                             ).
+build_call_or_partial(Fun, AVs, Out, Inner, Extra, Goals) :-
+    build_call_or_partial(Fun, AVs, Out, Out, Inner, Extra, Goals).
+
+% A result check can wrap the value returned by the body. Only a body call writes Result.
+build_call_or_partial(Fun, AVs, Result, Out, Inner, Extra, Goals) :-
+    length(AVs, N), Arity is N + 1,
+    ( arity(Fun, Arity) ->
+         resolve_memoization(Fun, AVs, Result, Goal),
+         append(Inner, [Goal|Extra], Goals)
+    ; incomplete_application_kind(Fun, Arity, partial)
+      -> Out = partial(Fun, AVs), append(Inner, Extra, Goals)
+    ; append(Inner, [throw_function_overapplication(Fun, N)], Goals)
+    ).
 
 %Type function call generation, returns function call plus typechecks for input and output:
 typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchGoal) :-
@@ -383,10 +393,105 @@ typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchG
     translate_args_by_type(T, ArgTypes, GsT2, AVsTmp0),
     ( IsPartial -> append(Bound, AVsTmp0, AVsTmp) ; AVsTmp = AVsTmp0 ),
     append(GsH, GsT2, InnerTmp),
+    length(AVsTmp, InputArity),
+    CallArity is InputArity + 1,
     ( (OutType == '%Undefined%' ; OutType == '_' ; OutType == 'Atom')
-       -> Extra = [] ; Extra = [('get-type'(Out, OutType) *-> true ; 'get-metatype'(Out, OutType))] ),
-    build_call_or_partial(Fun, AVsTmp, Out, InnerTmp, Extra, GoalsList),
+       -> Extra = [], Result = Out
+     ; arrow_type(OutType), arity(Fun, CallArity)
+       -> ( ground(OutType) -> arrow_adapter(OutType, _) ; true ),
+          Extra = [checked_result(OutType, Result, Out)]
+     ; Extra = [('get-type'(Out, OutType) *-> true ; 'get-metatype'(Out, OutType))], Result = Out ),
+    build_call_or_partial(Fun, AVsTmp, Result, Out, InnerTmp, Extra, GoalsList),
     goals_list_to_conj(GoalsList, BranchGoal).
+
+% A concrete result common to every declaration at this arity can be
+% checked in the function's clause. A typed call checks the result after
+% its input types have been matched, including any still open parameters.
+arrow_type(T) :- is_list(T), T = [Arrow, _|_], Arrow == (->).
+
+declared_arrow_result(F, N, Type) :-
+    atom(F),
+    findall(R, ( catch(match('&self', [':', F, Row], Row, Row), _, fail),
+                 is_list(Row), Row = [Arrow|Ts], Arrow == (->), length(Ts, L), L =:= N + 1, last(Ts, R) ), Rs),
+    sort(Rs, [Type]),
+    ground(Type), arrow_type(Type).
+
+checked_result(Type, Value, Out) :-
+    arrow_type(Type), !,
+    ( get_type_candidate(Value, _)
+      -> once(get_type_candidate(Value, Type)), Out = Value
+       ; Type = [->|Ts], length(Ts, Arity),
+         ( atom(Value) -> arity(Value, Arity)
+         ; nonvar(Value), Value = partial(Base, Bound), atom(Base), is_list(Bound),
+           \+ arrow_adapter_for(_, Base),
+           length(Bound, K), BaseArity is Arity + K, arity(Base, BaseArity),
+           partial_has_type(Base, Bound, Ts) ),
+         arrow_adapter(Type, Adapter),
+         Out = partial(Adapter, [Value]) ).
+
+%A partial application of a declared function has what a declaration at that arity leaves after
+%the bound arguments. The bound arguments' types stay open to backtracking until all of them agree:
+partial_has_type(Base, Bound, Ts) :-
+    length(Bound, K), length(Ts, R), A is K + R,
+    findall(Types, ( catch(match('&self', [':', Base, Row], Row, Row), _, fail),
+                     is_list(Row), Row = [Arrow|Types], Arrow == (->), length(Types, A) ), Rows),
+    ( Rows == [] -> true
+                  ; once(( member(Types, Rows), append(Used, Ts, Types),
+                           maplist(has_type, Bound, Used) )) ).
+
+has_type(V, T) :- ( (T == '%Undefined%' ; T == '_' ; T == 'Atom') -> true
+                                                                  ; ('get-type'(V, T) *-> true ; 'get-metatype'(V, T)) ).
+
+% The hash selects candidates. Compare types up to variable renaming
+% without binding any parameters. Each call gets fresh clause variables.
+:- dynamic arrow_checker/3.
+arrow_adapter_for(Type, F) :- arrow_checker(_, F, Type).
+
+arrow_adapter(Type, F) :-
+    variant_hash(Type, Key),
+    ( arrow_checker(Key, F, Known), Known =@= Type -> true
+    ; with_mutex(petta_arrow_adapters,
+                 ( arrow_checker(Key, F, Known), Known =@= Type -> true ; install_arrow_adapter(Key, Type, F) )) ).
+
+install_arrow_adapter(Key, Type, F) :-
+    Type = [->|Ts],
+    append(InTypes, [OutType], Ts),
+    arrow_inputs(InTypes, Args, OutType, Checks, Types),
+    ( arrow_type(OutType)
+      -> arrow_adapter(OutType, _), Apply = reduce([Callable|Args], Result),
+         OutCheck = checked_result(OutType, Result, Out)
+    ; Apply = reduce([Callable|Args], Out), type_check(Out, OutType, OutCheck) ),
+    ( Types == [OutType] -> Check = OutCheck
+    ; Check = once((member(OutType, Types), OutCheck)) ),
+    append(Checks, [Apply, Check], Goals),
+    goals_list_to_conj(Goals, Body),
+    next_lambda_name(F),
+    append([Callable|Args], [Out], HeadArgs),
+    Head =.. [F|HeadArgs],
+    assertz((Head :- Body)),
+    length(HeadArgs, A),
+    ( fun(F) -> true ; assertz(fun(F)) ),
+    ( arity(F, A) -> true ; assertz(arity(F, A)) ),
+    assertz(arrow_checker(Key, F, Type)).
+
+% A parameter used by just one input admits any value. Shared parameters
+% must agree. Keep their possible result types before calling the body once.
+arrow_inputs(Inputs, Args, Result, Checks, Types) :-
+    ( ground(Inputs) -> maplist(type_check, Args, Inputs, Checks), Types = [Result]
+    ; term_singletons(Inputs-Result, Singles),
+      maplist(arrow_input(Singles), Inputs, Args, Tests),
+      ( maplist(==(true), Tests) -> Checks = [], Types = [Result]
+      ; goals_list_to_conj(Tests, Guard),
+        Checks = [findall(Result, Guard, Types), Types = [_|_]] ) ).
+
+arrow_input(Singles, T, V, Check) :-
+    ( var(T), member(X, Singles), X == T -> Check = true
+    ; ground(T) -> type_check(V, T, Check)
+    ; Check = ('get-type'(V, T) *-> true ; 'get-metatype'(V, T)) ).
+
+%Whether a value has a type is a yes or no, however many type facts confirm it:
+type_check(V, T, Goal) :- ( (T == '%Undefined%' ; T == '_' ; T == 'Atom') -> Goal = true
+                                                                          ; Goal = once(('get-type'(V, T) *-> true ; 'get-metatype'(V, T))) ).
 
 
 %Selectively apply translate_args for non-Expression args while Expression args stay as data input:
@@ -466,11 +571,107 @@ hyperpose_runtime(Exprs, Out) :- is_list(Exprs),
 memberchk_eq(V, [H|_]) :- V == H, !.
 memberchk_eq(V, [_|T]) :- memberchk_eq(V, T).
 
-%Generate a readable name, with a shared counter for lambdas compiled in workers:
+:- use_module(library(assoc), [list_to_assoc/2, get_assoc/3]).
+
+%A lambda invocation gets fresh variables. Its generated head takes only the cells
+%shared with the enclosing source unit, in order of first free use. Code that eval
+%translates at run time has no source unit: its free variables are existing cells.
+lambda_captures(Args, Body, Captures) :-
+    lambda_free(Args, Body, Free),
+    ( Free \== [], nb_current(petta_translation, unit(Head, Source, Locals))
+      -> ( var(Locals) -> unit_locals(Head, Source, Locals) ; true ),
+         exclude(local_variable(Locals), Free, Captures)
+       ; Captures = Free ).
+
+%Computed once per unit, only if a lambda needs it. In this view a lambda contributes
+%each free variable once and a direct use counts twice, so a singleton is a variable
+%that only one lambda uses. A head's arguments are patterns.
+unit_locals(Head, Source, Locals) :- ( Head = [_|Params] -> maplist(pattern_view(_), Params, HeadView)
+                                                          ; HeadView = [] ),
+                                     scope_view(Source, View, _),
+                                     term_singletons(unit(HeadView, View), Singletons),
+                                     maplist([V, V-local]>>true, Singletons, Pairs),
+                                     list_to_assoc(Pairs, Locals).
+
+local_variable(Locals, V) :- get_assoc(V, Locals, _).
+
+lambda_free(Args, Body, Free) :- scope_view(Body, View, _),
+                                 term_variables(View, All),
+                                 term_variables(Args, Params),
+                                 exclude({Params}/[V]>>memberchk_eq(V, Params), All, Free).
+
+%Only executable lambda parameters shadow variables. Quotation, eval's operand, stored
+%atoms, match and case patterns and Atom inputs are data, even when they look like a lambda.
+scope_view(Term, View, Found) :-
+    ( var(Term) -> View = cell(Term, Term)
+    ; Term = [H|T], is_list(T)
+      -> ( H == '|->', T = [Args, Body] -> Found = true, lambda_free(Args, Body, View)
+         ; (H == quote ; H == eval), T = [_] -> View = data(T, T)
+         ; (H == 'add-atom' ; H == 'remove-atom'), T = [S, A]
+           -> scope_view(S, SV, Found), View = stored(SV, A, A)
+         ; H == match, T = [S, P, B]
+           -> scope_view(S, SV, Found), scope_view(B, BV, Found), View = match(SV, P, P, BV)
+         ; H == case, T = [K, Cases], is_list(Cases)
+           -> scope_view(K, KV, Found), maplist(case_view(Found), Cases, CVs), View = case(KV, CVs)
+         ; scope_view(H, Op, Found),
+           maplist(scope_child(Nested), T, Views),
+           ( var(Nested) -> View = [Op|Views]
+           ; Found = true, scope_inputs(H, T, Views, Inputs), View = [Op|Inputs] ) )
+    ; View = Term ).
+
+scope_child(Found, Term, View) :- scope_view(Term, View, Found).
+
+case_view(Found, Case, View) :- ( Case = [P, B] -> pattern_view(Found, P, PV), scope_view(B, BV, Found),
+                                                   View = arm(PV, BV)
+                                                 ; scope_view(Case, View, Found) ).
+
+%As in constrain_args: a pattern is data, except the function calls in it:
+pattern_view(Found, P, View) :-
+    ( var(P) -> View = cell(P, P)
+    ; P = [C, A, B], C == cons -> pattern_view(Found, A, AV), pattern_view(Found, B, BV), View = [C, AV, BV]
+    ; P = [F|_], atom(F), fun(F) -> scope_view(P, View, Found)
+    ; is_list(P) -> maplist(pattern_view(Found), P, View)
+    ; View = P ).
+
+%A call's Atom inputs: those of a translator rule's declaration, or those any declaration of
+%a function takes as Atom. Each declaration is its own branch, and where one holds an input,
+%its variables are data that can share a cell. The head may be a function with fewer
+%arguments than its arity, whose further inputs the call supplies:
+scope_inputs(H, Args, Views, Inputs) :-
+    ( atom(H) -> F = H, K = 0
+    ; H = [F|Bound], atom(F), fun(F), length(Bound, K), A is K + 1, \+ arity(F, A) ),
+    length(Args, N0), N is N0 + K,
+    held_inputs(F, N, Held0), Held0 \== [],
+    findall(I, ( member(J, Held0), I is J - K, I >= 0 ), Held)
+    -> scope_inputs(Args, Views, 0, Held, Inputs)
+     ; Inputs = Views.
+scope_inputs([], [], _, _, []).
+scope_inputs([A|As], [V|Vs], I, Held, [X|Xs]) :-
+    ( Held = [I|Rest] -> X = data(A, A) ; X = V, Rest = Held ),
+    J is I + 1,
+    scope_inputs(As, Vs, J, Rest, Xs).
+
+held_inputs(F, N, Held) :-
+    findall(Types, ( catch(match('&self', [':', F, TypeChain], TypeChain, TypeChain), _, fail),
+                     is_list(TypeChain), TypeChain = [Arrow|Xs], Arrow == (->), append(Types, [_], Xs) ), Chains0),
+    ( translator_rule(F) -> ( Chains0 = [First|_] -> Chains = [First] ; Chains = [] )
+    ; fun(F) -> Chains = Chains0
+    ; Chains = [] ),
+    ( Chains == [] -> Held = []
+                    ; Last is N - 1,
+                      findall(I, ( between(0, Last, I),
+                                   once(( member(Types, Chains), nth0(I, Types, T), T == 'Atom' )) ), Held) ).
+
+%Generate a readable name, with a shared counter for lambdas compiled in workers.
+%It must not be a function, a predicate or a symbol a type declaration names explicitly
+%(a declaration whose subject is a variable names no symbol):
 next_lambda_name(Name) :- flag(lambda_counter, Prev, Prev + 1),
                           N is Prev + 1,
                           format(atom(Candidate), 'lambda_~d', [N]),
-                          ( ( fun(Candidate) ; current_predicate(Candidate/_) )
+                          ( ( fun(Candidate) ; current_predicate(Candidate/_)
+                            ; catch(( once(match('&self', [':', Candidate, _], true, _)),
+                                      match('&self', [':', Subject, _], true, _),
+                                      Subject == Candidate ), _, fail) )
                             -> next_lambda_name(Name)
                             ; Name = Candidate ).
 
