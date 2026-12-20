@@ -190,14 +190,14 @@ translate_expr([H0|T0], Goals, Out) :-
                                                     Found0 = ['Empty', DefaultExpr],
                                                     NormalCases = Rest0
                                                     -> translate_expr_to_conj(KeyExpr, GkConj, Kv),
-                                                       translate_case(NormalCases, Kv, Out, CaseGoal, KeyGoal),
+                                                       translate_case(NormalCases, Kv, Out, CaseGoal),
                                                        translate_expr_to_conj(DefaultExpr, ConD, DOut),
                                                        build_branch(ConD, DOut, Out, DefaultThen),
                                                        case_with_empty(GkConj, CaseGoal, DefaultThen, Combined),
-                                                       append([GsH, KeyGoal, [Combined]], Goals)
+                                                       append(GsH, [Combined], Goals)
                                                      ; translate_expr(KeyExpr, Gk, Kv),
-                                                       translate_case(PairsExpr, Kv, Out, IfGoal, KeyGoal),
-                                                       append([GsH, Gk, KeyGoal, [IfGoal]], Goals) )
+                                                       translate_case(PairsExpr, Kv, Out, IfGoal),
+                                                       append([GsH, Gk, [IfGoal]], Goals) )
         %--- Short-circuit boolean operators ---:
         ; HV == 'and-then', T = [A, B] -> translate_expr_to_conj(A, ConjA, Av),
                                            translate_expr_to_conj(B, ConjB, Bv),
@@ -422,19 +422,21 @@ translate_pattern(X, X) :- atomic(X), !.
 translate_pattern([H|T], [P|Ps]) :- !, translate_pattern(H, P),
                                        translate_pattern(T, Ps).
 
-% Constructs the goal for a single branch of an if-then-else/case.
+% Connect a branch's result only when it runs. Val may also occur in sibling
+% branches or the caller, so aliasing it with Out here can constrain them.
 build_branch(true, Val, Out, (Out = Val)) :- !.
-build_branch(Con, Val, Out, Goal) :- var(Val) -> Val = Out, Goal = Con
-                                               ; Goal = (Val = Out, Con).
+build_branch(Con, Val, Out, (Val = Out, Con)).
 
-%Translate case expression recursively into nested if:
-translate_case([[K,VExpr]|Rs], Kv, Out, Goal, KGo) :- translate_expr_to_conj(VExpr, ConV, VOut),
-                                                      constrain_args(K, Kc, Gc),
-                                                      build_branch(ConV, VOut, Out, Then),
-                                                      ( Rs == [] -> Goal = ((Kv = Kc) -> Then), KGi=[]
-                                                                  ; translate_case(Rs, Kv, Out, Next, KGi),
-                                                                    Goal = ((Kv = Kc) -> Then ; Next) ),
-                                                      append([Gc,KGi], KGo).
+% Use the first arm with a match. Run the calls before comparing
+% their result with the key. Soft cut keeps all matches of that arm.
+translate_case([[K,VExpr]|Rs], Kv, Out, Goal) :-
+    translate_expr_to_conj(VExpr, ConV, VOut),
+    constrain_args(K, Kc, Gc),
+    build_branch(ConV, VOut, Out, Then),
+    ( Gc == [] -> Arm = (Kv = Kc -> Then)
+    ; goals_list_to_conj(Gc, Calls), Arm = ((Calls, Kv = Kc) *-> Then) ),
+    ( Rs == [] -> Goal = Arm
+    ; translate_case(Rs, Kv, Out, Next), Goal = (Arm ; Next) ).
 
 %Translate arguments recursively:
 translate_args([], [], []).
