@@ -352,6 +352,10 @@ translate_expr([H0|T0], Goals, Out) :-
                                  typed_functioncall_branch(Fun, TypeChain, T, GsH, IsPartial, Bound, Out, BranchGoal)), UniqueTypeChains, Branches),
                          disj_list(Branches, Disj),
                          Goals = [Disj] )
+              ; % An impossible call keeps just the head goals before the error.
+                GsT \== [], length([Fun|AllAVs], Arity),
+                \+ arity(Fun, Arity), \+ incomplete_application_kind(Fun, Arity, partial)
+                -> build_call_or_partial(Fun, AllAVs, Out, GsH, [], Goals)
               ; build_call_or_partial(Fun, AllAVs, Out, Inner, [], Goals))
           %Literals (numbers, strings, etc.), known non-function atom => data:
           ; ( atomic(HV), \+ atom(HV) ; atom(HV), \+ fun(HV) ) -> note_symbol_head(HV),
