@@ -128,11 +128,27 @@
 (: bad-konst (-> $a (-> $b $a)))
 (= (bad-konst $x) (|-> ($y) "wrong"))
 !(test (collapse ((bad-konst 7) True)) ())
+
+; A declaration can fill open slots in the expected arrow.
 (: numeric-only (-> Number Number))
 (= (numeric-only $x) $x)
 (: narrow (-> Number (-> $b Number)))
 (= (narrow $x) numeric-only)
-!(test (collapse (narrow 0)) ())
+!(test (narrow 0) numeric-only)
+!(test ((narrow 0) 3) 3)
+(: incompatible (-> Number (-> String Number)))
+(= (incompatible $x) numeric-only)
+!(test (collapse (incompatible 0)) ())
+
+; Selecting a named operation by a key keeps its declared type.
+(: plus2 (-> Number Number))
+(= (plus2 $x) (+ $x 2))
+(: operation (-> Atom (-> $a $b)))
+(= (operation plus) plus2)
+!(test ((operation plus) 5) 7)
+(handler plus plus2)
+(= (operation stored) (match &self (handler plus $f) $f))
+!(test (let $f (operation stored) ($f 5)) 7)
 
 ; Two type witnesses can support one application. Keep the shared type
 ; through a partial, and run the body only once.

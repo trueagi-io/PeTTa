@@ -418,10 +418,8 @@ declared_arrow_result(F, N, Type) :-
 
 checked_result(Type, Value, Out) :-
     arrow_type(Type), !,
-    ( get_type_candidate(Value, First)
-      -> ( First == Type -> true
-         ; once(( get_type_candidate(Value, Given), subsumes_term(Given, Type) )) ),
-         Out = Value
+    ( get_type_candidate(Value, _)
+      -> once(get_type_candidate(Value, Type)), Out = Value
        ; Type = [->|Ts], length(Ts, Arity),
          ( atom(Value) -> arity(Value, Arity)
          ; nonvar(Value), Value = partial(Base, Bound), atom(Base), is_list(Bound),
@@ -438,23 +436,22 @@ partial_has_type(Base, Bound, Ts) :-
     findall(Types, ( catch(match('&self', [':', Base, Row], Row, Row), _, fail),
                      is_list(Row), Row = [Arrow|Types], Arrow == (->), length(Types, A) ), Rows),
     ( Rows == [] -> true
-                  ; once(( member(Types, Rows), append(Used, Rest, Types),
-                           maplist(has_type, Bound, Used), subsumes_term(Rest, Ts) )) ).
+                  ; once(( member(Types, Rows), append(Used, Ts, Types),
+                           maplist(has_type, Bound, Used) )) ).
 
 has_type(V, T) :- ( (T == '%Undefined%' ; T == '_' ; T == 'Atom') -> true
                                                                   ; ('get-type'(V, T) *-> true ; 'get-metatype'(V, T)) ).
 
-% Index by a ground copy so an open arrow never unifies with a concrete
-% one in the cache. The asserted clause gets fresh variables on every call.
+% The hash selects candidates. Compare types up to variable renaming
+% without binding any parameters. Each call gets fresh clause variables.
 :- dynamic arrow_checker/3.
 arrow_adapter_for(Type, F) :- arrow_checker(_, F, Type).
 
 arrow_adapter(Type, F) :-
-    ( ground(Type) -> Key = Type
-    ; copy_term_nat(Type, Copy), numbervars(Copy, 0, _), Key = open(Copy) ),
-    ( arrow_checker(Key, F, _) -> true
+    variant_hash(Type, Key),
+    ( arrow_checker(Key, F, Known), Known =@= Type -> true
     ; with_mutex(petta_arrow_adapters,
-                 ( arrow_checker(Key, F, _) -> true ; install_arrow_adapter(Key, Type, F) )) ).
+                 ( arrow_checker(Key, F, Known), Known =@= Type -> true ; install_arrow_adapter(Key, Type, F) )) ).
 
 install_arrow_adapter(Key, Type, F) :-
     Type = [->|Ts],
