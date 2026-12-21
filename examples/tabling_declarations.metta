@@ -25,3 +25,10 @@
 (= (entry_b $x) (superpose ($x $x)))
 !(test (collapse (entry_a 4)) (4))
 !(test (collapse (entry_b 5)) (5))
+
+; Reload just one fragment of a relation that spans several sources.
+!(injectPrologCode ":- multifile entry/1. entry(a).")
+!(injectPrologCode ":- multifile entry/1. entry(b).")
+!(progn (translatePredicate (atom_string $same ":- multifile entry/1. entry(a)."))
+        (injectPrologCode $same))
+!(test (msort (collapse (progn (translatePredicate (entry $x)) $x))) (a b))

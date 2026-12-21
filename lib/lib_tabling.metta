@@ -1,10 +1,12 @@
-; Give each fragment its own source so loading it preserves earlier declarations.
+; Equal text reloads the same source, whether supplied as a string or an atom.
 (= (injectPrologCode $code)
    (let $option (Predicate (quote (stream $S)))
-     (progn (translatePredicate (gensym petta_inject_ $source))
+     (progn (translatePredicate (text_to_string $code $text))
+            (translatePredicate (variant_sha1 $text $id))
+            (translatePredicate (atom_concat petta_inject_ $id $source))
             (translatePredicate
               (setup_call_cleanup
-                (Predicate (quote (open_string $code $S)))
+                (Predicate (quote (open_string $text $S)))
                 (Predicate (quote (load_files $source ($option))))
                 (Predicate (quote (close $S)))))
             True)))
