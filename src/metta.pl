@@ -147,16 +147,28 @@ alpha_list_to_set(List, Set) :-
 
 alpha_list_to_set_assoc([], _, []).
 alpha_list_to_set_assoc([H|T], SeenIn, R) :-
-    copy_term(H, HCopy),
-    numbervars(HCopy, 0, _),
-    term_hash(HCopy, Key),
-    ( get_assoc(Key, SeenIn, _) ->
-        alpha_list_to_set_assoc(T, SeenIn, R)
+    variant_hash(H, Key),
+    ( get_assoc(Key, SeenIn, Bucket) ->
+        ( member(B, Bucket), attribute_free_variant(H, B) ->
+            alpha_list_to_set_assoc(T, SeenIn, R)
+        ;
+            put_assoc(Key, SeenIn, [H|Bucket], SeenOut),
+            R = [H|RT],
+            alpha_list_to_set_assoc(T, SeenOut, RT)
+        )
     ;
-        put_assoc(Key, SeenIn, true, SeenOut),
+        put_assoc(Key, SeenIn, [H], SeenOut),
         R = [H|RT],
         alpha_list_to_set_assoc(T, SeenOut, RT)
     ).
+
+% Matching attributes imply a match after stripping them. Only copy terms
+% when the direct comparison fails and one side has attributed variables.
+attribute_free_variant(A, B) :-
+    ( A =@= B -> true
+    ; ( term_attvars(A, [_|_]) -> true ; term_attvars(B, [_|_]) )
+      -> copy_term_nat(A, AC), copy_term_nat(B, BC), AC =@= BC
+    ; fail ).
 
 %A term that can never become a list, no matter how it gets instantiated:
 non_list(X) :- atomic(X), X \== [].

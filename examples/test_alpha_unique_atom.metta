@@ -57,3 +57,62 @@
 !(test (=alpha (alpha-unique-atom ((link $x human)))
                ((link $a human)))
        True)
+
+!(test (=alpha (alpha-unique-atom ($x))
+               ($a))
+       True)
+
+!(test (=alpha (alpha-unique-atom (() ()))
+               (()))
+       True)
+
+; 7 Repeated variables vs distinct variables
+!(test (=alpha (alpha-unique-atom ((f $x $x) (f $a $b) (f $y $y) (f $c $d)))
+               ((f $u $u) (f $v $w)))
+       True)
+
+; 8 Constants vs variables
+!(test (=alpha (alpha-unique-atom ((f 1) (f $x) (f 1) (f $y)))
+               ((f 1) (f $a)))
+       True)
+
+; 9 Deeply nested structures with variables
+!(test (=alpha (alpha-unique-atom ((f (g (h $x))) (f (g (h $y))) (f (g (h 1)))))
+               ((f (g (h $a))) (f (g (h 1)))))
+       True)
+
+; 10 Mixed atoms, numbers, and expressions
+!(test (=alpha (alpha-unique-atom (5 5 (5) (5) (link $x) (link $y)))
+               (5 (5) (link $a)))
+       True)
+
+; 11 The original term_hash collision on main
+!(test (=alpha (alpha-unique-atom ((item 1253) (item 1563)))
+               ((item 1253) (item 1563)))
+       True)
+
+; 12 The original variant_hash collision on main
+!(test (=alpha (alpha-unique-atom ((item 817 $x) (item 5406 $y) (item 817 $z)))
+               ((item 817 $a) (item 5406 $b)))
+       True)
+
+; 13 Stable checks this list result as an Expression.
+(: typed-unique (-> Number Symbol Expression))
+(= (typed-unique $n $s) (alpha-unique-atom ((pair $n $s) (pair $n $s) (pair 1 a))))
+!(test (=alpha (typed-unique 1 a)
+               ((pair 1 a)))
+       True)
+
+; 14 These edges share term_hash on SWI-Prolog 10.1.21 and 11.1.0.
+; Both the list and stream forms must preserve their first occurrences.
+!(test (alpha-unique-atom ((edge 104117 10840349689) (edge 112726 12707151076) (edge 104117 10840349689)))
+       ((edge 104117 10840349689) (edge 112726 12707151076)))
+
+!(test (collapse (alpha-unique (superpose ((edge 104117 10840349689) (edge 112726 12707151076) (edge 104117 10840349689)))))
+       ((edge 104117 10840349689) (edge 112726 12707151076)))
+
+; 15 Both edges share variant_hash on the same SWI versions.
+; The last edge repeats the first with a fresh variable.
+!(test (=alpha (alpha-unique-atom ((edge 2478 $x) (edge 64130 $y) (edge 2478 $z)))
+               ((edge 2478 $a) (edge 64130 $b)))
+       True)
