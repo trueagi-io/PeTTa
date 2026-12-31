@@ -138,7 +138,7 @@
                 $Rs
                 ;; Otherwise
                 (+ (* $PQs $QRs) (/safe (* (- 1 $PQs) (- $Rs (* $Qs $QRs))) (- 1 $Qs))))
-            (min $Pc (min $Qc (min $Rc (min $PQc $QRc)))))
+            (* (* $PQs $QRs) (* $PQc $QRc)))
        ;; Preconditions are not met
        (stv 1 0)))
 
